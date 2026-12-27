@@ -18,11 +18,11 @@ async function setup(t, { busy = false, canStart = ['Claude'], report = {} } = {
   writeFileSync(script, `const fs=require('fs'),say=o=>process.stdout.write(JSON.stringify(o)+'\\n'),work=${JSON.stringify(work)};
 if(process.argv.includes('--doctor')){say({type:'doctor',host:'h',node:'22.0.0',canStart:true,agents:[{name:'Claude',signedIn:true}],problems:[],...${JSON.stringify(report)}});process.exit()}
 const d=(source,items)=>say({type:'data',source,data:{items,problems:[]}});
-say({type:'hello',host:'h',agents:['Claude'],canStart:${JSON.stringify(canStart)},limits:{tasks:60000,claude:60000,codex:60000,git:60000}});d('tasks',[]);d('codex',[]);
+say({type:'hello',host:'h',agents:['Claude'],canStart:${JSON.stringify(canStart)},limits:{tasks:60000,claude:60000,codex:60000,git:60000,usage:60000}});d('tasks',[]);d('codex',[]);d('usage',[{agent:'Claude',at:Date.now(),limits:[{name:'week',used:42,resets:Date.now()+9e7}]}]);
 d('claude',${busy}?[{agent:'Claude',id:'x',title:'Other \\u001b[31mwork',cwd:work,state:'working',at:Date.now()}]:[]);
 d('git',[{repo:work,id:'r',name:'app',branches:[],trees:[{path:work,branch:'main',changed:0,ahead:0}]}]);
 setInterval(()=>say({type:'beat'}),1000);let w='';process.stdin.on('end',()=>process.exit()).on('data',c=>{w+=c;const l=w.split('\\n');w=l.pop();for(const x of l){const m=JSON.parse(x);fs.writeFileSync(${JSON.stringify(got)},x);say({type:'reply',req:m.req,error:null});
-const bad=m.prompt==='break';d('tasks',[{id:m.id,agent:'Claude',cwd:m.cwd,mode:m.mode,title:'T',state:bad?'failed':'done',error:bad?'it broke':null,refused:[],turns:[{prompt:m.prompt,answer:'answer to '+m.prompt}],at:Date.now()}])}})`)
+const bad=m.prompt==='break';d('tasks',[{id:m.id,agent:'Claude',cwd:m.cwd,mode:m.mode||'read',title:'T',verdict:m.do==='review'?(m.scope==='all'?'changes needed':'ready'):null,state:bad?'failed':'done',error:bad?'it broke':null,refused:[],turns:[{prompt:m.prompt||'',answer:'answer to '+m.prompt}],at:Date.now()}])}})`)
   writeFileSync(cfg, JSON.stringify({ port, alerts: false, search: false, alertCommand: [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(told)},process.argv.slice(1).join('|')+'\\n')`], machines: [{ id: 'm', name: 'Mac', type: 'command', command: [process.execPath, script] }] }))
   const env = { ...process.env, HOME: dir, USERPROFILE: dir, AGENT_HUB_CONFIG: cfg }; delete env.AGENT_HUB_PORT
   const cli = (args, { cwd = work, input = '', more = {} } = {}) => new Promise((r) => {
@@ -53,6 +53,12 @@ test('run finds the folder, reads by default, and waits for the answer', async (
   const c = await s.cli(['run', 'm', 'claude', 'break', '--in', 'app', '--wait']); assert.equal(c.code, 1); assert.match(c.err, /it broke/)
   for (const [args, why] of [[['run', 'm', 'claude', 'x'], /which project/], [['run', 'm', 'claude', 'x', '--in', 'none'], /No project called/], [['run', 'm', 'claude', 'x', '--in', '/none'], /does not know/], [['run', 'm', 'gemini', 'x', '--in', 'app'], /cannot be started/],
     [['run', 'pc', 'claude', 'x'], /no computer called/], [['run', 'm', 'claude', 'fix', 'it'], /quotes/], [['status', '--edit'], /no meaning/], [['nothing'], /no command/]]) { const r = await s.cli(args); assert.equal(r.code, 1); assert.match(r.err, why); assert.doesNotMatch(r.err, /\n +at /) }
+})
+test('review and usage from a terminal', async (t) => {
+  const s = await setup(t), go = (...more) => s.cli(['review', 'm', ...more, '--in', 'app'])
+  const a = await go('all', '--wait'); assert.equal(a.code, 1, 'changes are needed'); assert.match(a.out, /answer to/); assert.deepEqual([s.got().do, s.got().scope, s.got().cwd], ['review', 'all', s.work])
+  const b = await go('claude', '--uncommitted', '--wait'); assert.equal(b.code, 0, b.err); assert.equal(s.got().scope, 'uncommitted'); assert.equal((await go('claude')).code, 0); assert.match((await go('gemini')).err, /cannot be started/)
+  assert.match((await s.cli(['review'])).err, /Use: agent-hub review/); const u = await s.cli(['usage']); assert.match(u.out, /Claude +week +42% used, starts again in 1 d/); assert.equal(JSON.parse((await s.cli(['usage', '--json'])).out).limits[0].used, 42)
 })
 test('run will not let a second agent change files in one folder unless told to', async (t) => {
   const s = await setup(t, { busy: true }), go = (...more) => s.cli(['run', 'm', 'claude', 'x', '--in', 'app', ...more])

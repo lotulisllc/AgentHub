@@ -6,11 +6,13 @@ export const ago = (t, now = Date.now()) => {
   const s = Math.max(0, (now - new Date(t)) / 1000)
   return s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`
 }
+/** How long until `t`, in the same words. */
+export const until = (t, now = Date.now()) => t - now < 60000 ? 'less than a minute' : ago(now - (t - now), now)
 export const data = (m, s) => m.sources[s]?.data
 export const fresh = (m, s) => !!(m.online && m.sources[s]?.fresh)
 export const sessions = (m, s) => data(m, s)?.items || []
 export const CHATS = ['claude', 'codex', 'mistral'], AGENTS = ['tasks', ...CHATS] // the sources that hold agents at work
-export const NAMES = { tasks: 'tasks', claude: 'Claude sessions', codex: 'Codex sessions', mistral: 'Mistral sessions', git: 'git work', docs: 'documents', health: 'its health', work: 'orders and lanes' }
+export const NAMES = { tasks: 'tasks', claude: 'Claude sessions', codex: 'Codex sessions', mistral: 'Mistral sessions', git: 'git work', docs: 'documents', health: 'its health', usage: 'plan use', work: 'orders and lanes' }
 /** Sources a connected computer has not answered for yet. */
 export const awaited = (m) => m.online ? Object.keys(NAMES).filter((s) => !m.sources[s] && (!m.reads?.length || m.reads.includes(s))) : []
 
@@ -37,6 +39,14 @@ export function health(m, version) {
   if (version && h.hub && h.hub !== version) wrong.push(`It has Agent Hub ${h.hub}, this hub is ${version}. Update the folder there`)
   return { meters, facts: [h.system, count(h.cores, 'core', 'cores'), h.up ? `on for ${ago(h.up).replace('now', 'less than a minute')}` : '', ...facts].filter(Boolean), wrong }
 }
+/** What an agent last wrote about its plan on this computer: [{ agent, at, name, only, used, resets }]. A period that has
+ * started again since has used: null, because nothing is known about the new one. */
+export const limits = (m, now = Date.now()) => (data(m, 'usage')?.items || []).flatMap((u) => u.limits.map((l) => ({ ...l, agent: u.agent, at: l.at ?? u.at, used: l.resets && l.resets <= now ? null : Math.round(l.used) })))
+/** The one of an agent's limits that is nearest to used up, or undefined. Those for one model only are left out. */
+export const tightest = (m, agent, now) => limits(m, now).filter((l) => l.agent === agent && !l.only && l.used != null).sort((a, b) => b.used - a.used)[0]
+const NEARLY = 90 // percent
+/** The agent to suggest on a computer: none of `not` when it can be helped, and then one whose plan is not nearly used up. */
+export const suggested = (m, not = [], now) => [...(m?.canStart || [])].map((a, i) => [a, not.includes(a) * 2 + ((tightest(m, a, now)?.used || 0) >= NEARLY), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2])[0]?.[0]
 const low = (d) => d && d.free < Math.min(5 * 2 ** 30, d.total * 0.05)
 export const STATIONS = [['found', 'Found', 'On your network or in your SSH settings'], ['setup', 'Needs setup', 'Reached, or tried. Each card says what to do'], ['on', 'Connected', 'The hub sees their work now'], ['off', 'Disconnected', 'The hub\'s, but not live']]
 /** The computers, for their own board: { key, col, id, name, state, machine | item }. `net` is what the hub found. */
@@ -81,6 +91,14 @@ export function writers(m) {
   }
   return out
 }
+/** What a checkout holds that a reviewer could look at: { changed } files, or null when there is nothing. */
+export function toReview(m, cwd) {
+  const at = keyOf(m, checkoutOf(m, cwd))
+  for (const r of data(m, 'git')?.items || []) for (const t of r.trees) if (!t.error && keyOf(m, t.path) === at) return t.changed || t.ahead || r.branches.some((b) => b.branch === t.branch) ? { changed: t.changed, path: t.path } : null
+  return null
+}
+/** The agents seen in a checkout that may have changed it. */
+export const workers = (m, cwd) => { const at = keyOf(m, checkoutOf(m, cwd)); return [...new Set(AGENTS.flatMap((x) => sessions(m, x)).filter((s) => s.cwd && s.mode !== 'read' && !s.reads && keyOf(m, checkoutOf(m, s.cwd)) === at).map((s) => s.agent))] }
 export const writersIn = (m, cwd) => writers(m).get(keyOf(m, checkoutOf(m, cwd)))?.list || []
 const LOOP = 5 // the same step this many times in a row; healthy sessions were not seen to reach 3
 /** Why an agent that counts as working may be stuck: [state, explanation], or null. */
@@ -109,6 +127,8 @@ export function cards(all, now = Date.now()) {
   const alert = (m, s, bad, source) => ({ id: bad?.[0] === 'looping' ? '' : String(s.at || ''), from: [`${m.id}|${source}`] })
   for (const m of all) {
     if (m.off) continue // the person's own choice
+    // Each computer warns for itself: whether two of them have the same account is not known.
+    for (const l of limits(m, now)) if (l.used >= NEARLY) add('needs', 'any', m, `limit ${l.agent} ${l.name} ${l.only || ''}`, l.used >= 100 ? 'used up' : 'nearly used up', `${l.agent}: ${l.used}% of its ${l.name} used${l.only ? ` for ${l.only}` : ''}`, [l.resets ? `Starts again in ${until(l.resets, now)}` : '', `As ${l.agent} last wrote it down${l.at ? `, ${ago(l.at, now).replace(/^now$/, 'just now').replace(/(min|h|d)$/, '$1 ago')}` : ''}`], null, { off: !fresh(m, 'usage'), alert: { id: `${l.used >= 100}${l.resets || ''}`, from: [`${m.id}|usage`] } })
     if (low(data(m, 'health')?.disk)) add('needs', 'any', m, 'disk', 'disk full', m.name, health(m).wrong[0], null, { off: !fresh(m, 'health') })
     if (!m.online) add('needs', 'any', m, 'offline', 'offline', m.name, m.error || 'Not connected yet', m.lastSeen)
     for (const [k, v] of Object.entries(m.sources)) {
@@ -119,16 +139,20 @@ export function cards(all, now = Date.now()) {
       if (p.length) add('needs', 'any', m, `part ${k}`, 'incomplete', `Some ${what} could not be read`, [...p.slice(0, 3), p.length > 3 ? `and ${p.length - 3} more` : ''], null, { off: !fresh(m, k) })
     }
     const mine = new Set(sessions(m, 'tasks').map((t) => t.session).filter(Boolean)) // shown as tasks, not again as sessions
+    const taken = new Map(), reviews = [] // work that another agent went on with, and what reviewers were asked
+    for (const t of sessions(m, 'tasks')) { if (t.from?.kind === 'review') reviews.push(t); const k = t.from?.kind === 'handoff' && `${t.from.source}|${t.from.id}`; if (k && !(taken.get(k)?.started > t.started)) taken.set(k, t) }
+    /** Who took this work over after it stopped. When it goes on by itself again, it counts as its own again. */
+    const next = (source, s) => { const t = taken.get(`${source}|${s.id}`); return t && s.state !== 'working' && t.started >= (Number(s.at) || 0) ? t : null }
     for (const t of sessions(m, 'tasks')) {
-      const bad = stuck(m, t, now), col = bad ? 'needs' : { working: 'work', done: 'done', stopped: 'done' }[t.state] || 'needs'
+      const to = next('tasks', t), bad = stuck(m, t, now), col = to ? 'done' : bad ? 'needs' : { working: 'work', done: 'done', stopped: 'done' }[t.state] || 'needs'
       const note = t.error || (t.now ? `Now: ${t.now}` : t.refused.length ? `Was not allowed to use: ${t.refused.join(', ')}` : '')
-      add(col, 'session', m, `task ${t.id}`, bad?.[0] || t.state, t.title, [[t.agent, 'started here', folder(t.cwd)].join(' · '), bad?.[1], note, t.last], t.at, { off: !fresh(m, 'tasks'), alert: col === 'needs' ? alert(m, t, bad, 'tasks') : null, task: { ...t, machine: m.id } })
+      add(col, 'session', m, `task ${t.id}`, bad?.[0] || t.verdict || t.state, t.title, [[t.agent, t.from?.kind === 'handoff' ? `taken over from ${t.from.agent}` : t.from?.kind === 'review' ? 'review' : 'started here', folder(t.cwd)].join(' · '), to && `Handed over to ${to.agent}`, bad?.[1], note, t.verdict ? t.last.replace(/^\W*verdict\W+(ready|changes needed)\W*/i, '') : t.last], t.at, { off: !fresh(m, 'tasks'), alert: col === 'needs' ? alert(m, t, bad, 'tasks') : null, task: { ...t, machine: m.id }, work: { machine: m.id, source: 'tasks', id: t.id, agent: t.agent, cwd: t.cwd, title: t.title, mode: t.mode, review: t.from?.kind === 'review' } })
     }
     for (const src of CHATS) for (const s of sessions(m, src)) {
       if (mine.has(s.id)) continue
-      const bad = stuck(m, s, now), col = bad ? 'needs' : { 'needs you': 'needs', stalled: 'needs', failed: 'needs', 'out of usage': 'needs', working: 'work', done: 'done' }[s.state] || 'idle'
-      add(col, 'session', m, `${s.agent} ${s.id}`, bad?.[0] || s.state, s.title, [[s.agent, s.where, folder(s.cwd)].filter(Boolean).join(' · '), bad?.[1], s.now ? `Now: ${s.now}` : s.last], s.at,
-        { off: !fresh(m, src), alert: col === 'needs' && s.state !== 'needs you' ? alert(m, s, bad, src) : null }) // a chat's question is already in front of its reader
+      const to = next(src, s), bad = stuck(m, s, now), col = to ? 'done' : bad ? 'needs' : { 'needs you': 'needs', stalled: 'needs', failed: 'needs', 'out of usage': 'needs', working: 'work', done: 'done' }[s.state] || 'idle'
+      add(col, 'session', m, `${s.agent} ${s.id}`, bad?.[0] || s.state, s.title, [[s.agent, s.where, folder(s.cwd)].filter(Boolean).join(' · '), to && `Handed over to ${to.agent}`, bad?.[1], s.now ? `Now: ${s.now}` : s.last], s.at,
+        { off: !fresh(m, src), alert: col === 'needs' && s.state !== 'needs you' ? alert(m, s, bad, src) : null, work: { machine: m.id, source: src, id: s.id, agent: s.agent, cwd: s.cwd, title: s.title } }) // a chat's question is already in front of its reader
     }
     for (const { path, list } of writers(m).values()) if (list.length > 1) {
       add('needs', 'session', m, `clash ${path}`, 'same folder', folder(path), [`${list.length} agents that may change files are working here. They can undo each other's work`, ...list.map((s) => `${s.agent}: ${s.title}`)], null,
@@ -142,7 +166,8 @@ export function cards(all, now = Date.now()) {
         if (!x.changed && !x.ahead) continue
         const read = x.checked && now - x.checked > 120000 ? `Checked ${ago(x.checked, now)} ago` : ''
         add('git', 'git', m, `tree ${x.path}`, x.changed ? 'uncommitted' : 'unpushed', x.branch === '(detached)' ? folder(x.path) : /^(main|master)$/.test(x.branch) ? `${r.name} (${x.branch})` : x.branch,
-          [[x.changed && count(x.changed, 'file changed', 'files changed'), x.ahead && count(x.ahead, 'commit not pushed', 'commits not pushed')].filter(Boolean).join(', '), [...new Set([r.name, folder(x.path)])].join(' · '), read], x.at, { off })
+          [[x.changed && count(x.changed, 'file changed', 'files changed'), x.ahead && count(x.ahead, 'commit not pushed', 'commits not pushed')].filter(Boolean).join(', '), [...new Set([r.name, folder(x.path)])].join(' · '), read,
+            ...reviews.filter((t) => keyOf(m, t.from.id) === keyOf(m, x.path) && (t.verdict || t.state === 'working')).slice(0, 3).map((t) => t.verdict ? `${t.agent}'s review, ${ago(t.at, now).replace(/^now$/, 'just now').replace(/(min|h|d)$/, '$1 ago')}: ${t.verdict}` : `${t.agent} is reviewing this`)], x.at, { off, work: { machine: m.id, source: 'git', cwd: x.path, title: x.branch } })
       }
       for (const b of r.branches) add('git', 'git', m, `branch ${r.id} ${b.branch}`, b.pushed ? 'not merged' : 'local only', /^(main|master)$/.test(b.branch) ? `${r.name} (${b.branch})` : b.branch, [b.subject, r.name], b.at, { off })
     }

@@ -3,7 +3,7 @@
 // It only reads, unless collector.json has "allowStart": true: then the hub may start, answer and stop tasks (tasks.mjs).
 //   node collect.mjs [--once | --doctor]     settings: collector.json beside package.json (see the README)
 // Messages: hello; data (a source's new reading, or its error); check (a source was read again and nothing changed); beat;
-// reply (to a request on stdin: { req, do: start | reply | stop, ... }).
+// reply (to a request on stdin: { req, do: start | reply | stop | review | handoff, ... }).
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, platform, setPriority } from 'node:os'
@@ -15,8 +15,10 @@ import { mistralReader } from './sources/mistral.mjs'
 import { gitReader, inside } from './sources/git.mjs'
 import { docs } from './sources/docs.mjs'
 import { healthReader } from './sources/health.mjs'
+import { usageReader } from './sources/usage.mjs'
 import { AGENTS } from './agents/index.mjs'
 import { inDesktop, leaveDesktop, overSsh } from './desktop.mjs'
+import { talk } from './talk.mjs'
 import { findAgents, taskList } from './tasks.mjs'
 import { run, stopAll } from './util.mjs'
 
@@ -48,7 +50,7 @@ const before = new Map(), told = new Map()
 async function check(source) { if (Date.now() - (told.get(source) || 0) < 3000) return; told.set(source, Date.now()); await write({ type: 'check', source }) }
 async function tick(source, read) {
   let msg
-  try { if (cfgError && !['claude', 'codex', 'mistral', 'tasks', 'health'].includes(source)) throw new Error(cfgError); msg = { type: 'data', source, data: await read() } } catch (e) { msg = { type: 'data', source, error: String(e.message || e).slice(0, 240) } }
+  try { if (cfgError && !['claude', 'codex', 'mistral', 'tasks', 'health', 'usage'].includes(source)) throw new Error(cfgError); msg = { type: 'data', source, data: await read() } } catch (e) { msg = { type: 'data', source, error: String(e.message || e).slice(0, 240) } }
   const body = JSON.stringify(msg)
   if (before.get(source) === body) return check(source)
   before.set(source, body); told.set(source, Date.now())
@@ -73,8 +75,13 @@ async function work() {
 // one pass over many big checkouts is; each of its cards says when that checkout was read.
 let checkouts = [], projects = []
 const places = (r) => r.items.map((s) => s.cwd).filter(Boolean)
+/** A chat on the board with what was asked in it, for a handover: { agent, title, cwd, state, asked, last }. */
+async function chatOf(source, id) {
+  const item = Object.hasOwn(chats, String(source)) && chats[source]?.items.find((s) => s.id === id)
+  return item ? { agent: item.agent, title: item.title, cwd: item.cwd, state: item.state, ...talk(home, source, item) } : null
+}
 const mayStart = cfg.allowStart === true, agents = mayStart ? findAgents(home, cfg.agents) : {}
-const tasks = taskList(home, { agents, knows: (p) => checkouts.includes(p) || seen(places).includes(p), checkout: (p) => checkouts.filter((c) => inside(p, c)).sort((a, b) => b.length - a.length)[0] || p, limit: Number(cfg.maxTasks) || 3 })
+const tasks = taskList(home, { agents, knows: (p) => checkouts.includes(p) || seen(places).includes(p), checkout: (p) => checkouts.filter((c) => inside(p, c)).sort((a, b) => b.length - a.length)[0] || p, limit: Number(cfg.maxTasks) || 3, chat: chatOf })
 function docsNow() {
   const inRepo = (p) => checkouts.some((c) => inside(p, c)), loose = seen(places).filter((p) => !inRepo(p) && existsSync(p))
   return docs([...projects, ...loose.map((path) => ({ name: path.split(/[\\/]/).filter(Boolean).pop(), path }))])
@@ -84,7 +91,7 @@ const jobs = [
   ['claude', 1500, 20000, chat('claude', () => claude(home))],
   ['codex', 3000, 30000, chat('codex', () => codex())], ['mistral', 3000, 30000, chat('mistral', () => mistral())],
   ['git', 10000, 900000, async () => { const r = await git(); checkouts = r.items.flatMap((x) => x.trees.filter((t) => !t.error).map((t) => t.path)); projects = r.items.map((x) => ({ name: x.name, path: x.repo })); return r }],
-  ['docs', 60000, 300000, docsNow], ['work', 180000, 300000, work],
+  ['docs', 60000, 300000, docsNow], ['usage', 60000, 300000, usageReader(home)], ['work', 180000, 300000, work],
 ]
 /** What `agent-hub doctor` asks of each computer: { type, host, node, canStart, agents: [{ name, signedIn }], problems, notes }. */
 async function doctor() {
@@ -113,7 +120,7 @@ async function request(m) {
   let error = null
   try {
     if (!mayStart) throw new Error('Starting tasks is off on this computer. Set "allowStart": true in its collector.json')
-    if (!['start', 'reply', 'stop'].includes(m.do)) throw new Error('Unknown request')
+    if (!['start', 'reply', 'stop', 'review', 'handoff'].includes(m.do)) throw new Error('Unknown request')
     await tasks[m.do](m)
   } catch (e) { error = String(e.message || e).slice(0, 240) }
   await write({ type: 'reply', req: m.req, error })

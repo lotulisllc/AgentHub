@@ -7,7 +7,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true } catch (e) { r
 const cache = new Map() // transcript path -> { key, value }
 const found = new Map() // session id -> transcript path
 
-function transcriptOf(root, id, cwd, problems) {
+export function transcriptOf(root, id, cwd, problems) {
   if (found.has(id)) return found.get(id)
   const there = (p) => { try { statSync(p); return true } catch (e) { if (e.code !== 'ENOENT') problems.push(`${p}: ${e.code}`); return false } }
   const guess = join(root, 'projects', String(cwd).replace(/[^A-Za-z0-9]/g, '-'), `${id}.jsonl`)

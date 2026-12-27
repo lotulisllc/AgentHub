@@ -46,7 +46,7 @@ function ask(url, what, body) {
     const req = http.request(`${url}${post ? '/api/do' : '/config'}`, { method: post ? 'POST' : 'GET', headers: post ? { 'content-type': 'application/json', origin: url } : {} }, (res) => {
       const parts = []; res.on('data', (d) => parts.push(d)).on('error', no).on('end', () => { try { ok(JSON.parse(Buffer.concat(parts).toString('utf8'))) } catch (e) { no(e) } })
     })
-    req.setTimeout(20000, () => req.destroy(new Error('no answer'))).on('error', no).end(post ? JSON.stringify(body) : undefined)
+    req.setTimeout(65000, () => req.destroy(new Error('no answer'))).on('error', no).end(post ? JSON.stringify(body) : undefined)
   })
 }
 const escape = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')

@@ -13,10 +13,11 @@ const session = shape({ agent: text, id: text, title: text, cwd: text, state: te
 const tree = (v) => (v?.error ? shape({ path: text, checked: maybe(num), error: text }) : shape({ path: text, checked: maybe(num), error: maybe(text), branch: text, upstream: maybe(flag), changed: num, ahead: num, at: time }))(v)
 const repo = shape({ repo: text, id: text, name: text, error: maybe(text), trees: listOf(tree), branches: listOf(shape({ branch: text, pushed: flag, at: time, subject: maybe(text) })) })
 const problems = maybe(listOf(text)), sessions = shape({ items: listOf(session), problems })
-const task = shape({ id: text, agent: text, cwd: text, mode: text, title: text, session: maybe(text), state: text, error: maybe(text), now: maybe(text), refused: listOf(text), last: maybe(text), at: time, repeats: maybe(num), turns: listOf(shape({ prompt: text, answer: maybe(text) })) })
+const task = shape({ id: text, agent: text, cwd: text, mode: text, title: text, session: maybe(text), state: text, error: maybe(text), now: maybe(text), refused: listOf(text), last: maybe(text), at: time, repeats: maybe(num), verdict: maybe(text), started: maybe(num), from: maybe(shape({ kind: text, source: maybe(text), id: text, agent: text, title: text, group: maybe(text) })), turns: listOf(shape({ prompt: text, answer: maybe(text) })) })
 const DATA = {
   tasks: shape({ items: listOf(task), problems }), docs: shape({ items: listOf(shape({ project: text, path: text, files: listOf(shape({ name: text, at: time })) })), problems }),
   health: shape({ system: text, hub: text, node: text, up: time, cores: num, cpu: maybe(num), memory: maybe(shape({ total: num, used: num })), disk: maybe(shape({ total: num, free: num })), battery: maybe(num) }),
+  usage: shape({ problems, items: listOf(shape({ agent: text, at: maybe(num), limits: listOf(shape({ at: maybe(num), name: text, only: maybe(text), used: num, resets: maybe(num) })), tokens: maybe(shape({ in: num, cached: num, out: num, sessions: num, whole: flag })) })) }),
   claude: sessions, codex: sessions, mistral: sessions, git: shape({ items: listOf(repo), problems }),
   work: maybe(shape({ queue: maybe(text), problems,
     orders: maybe(listOf(shape({ id: text, status: text, lane: maybe(text), title: maybe(text) }))),

@@ -11,8 +11,15 @@ const chat = (agent, id, title, cwd, state, min, more) => ({ agent, id, title, c
 const repo = (name, trees, branches = []) => ({ repo: `/work/${name}`, id: name, name, error: null,
   trees: trees.map(([folder, branch, changed, ahead, min]) => ({ path: `/work/${folder}`, branch, changed, ahead, at: ago(min), checked: Date.now() })),
   branches: branches.map(([branch, pushed, min, subject]) => ({ branch, pushed, at: ago(min), subject })) })
+const task = (id, agent, title, cwd, state, min, more) => ({ id, agent, title, cwd: `/work/${cwd}`, mode: 'read', session: id, state, error: null, now: null, refused: [], last: '', at: ago(min), started: ago(min + 4), repeats: 0, from: null, verdict: null, turns: [], ...more })
+const review = (id, agent, min, verdict, last) => task(id, agent, 'Review of dark-mode in bakery-site', 'bakery-site', 'done', min, { verdict, last, from: { kind: 'review', id: '/work/bakery-site', agent: '', title: 'dark-mode', group: 'g' },
+  turns: [{ prompt: 'Review 6 changed files on dark-mode, compared with main (148 lines added, 31 removed)', answer: last }] })
 const DATA = {
   laptop: () => ({
+    tasks: [review('r1', 'Codex', 6, 'changes needed', 'Verdict: changes needed\n\n1. Serious. settings.css, line 42: the price text is dark grey on black, so it cannot be read in dark mode. Use the light text colour there too.\n2. Minor. settings.js, line 18: the choice is lost when the page is loaded again. Save it.'), review('r2', 'Mistral', 8, 'ready', 'Verdict: ready\n\nNo problems were found.'),
+      task('h1', 'Claude', 'Sort the cake photos by date', 'photo-album', 'working', 0, { mode: 'edit', now: 'Editing sort.js', from: { kind: 'handoff', source: 'codex', id: 'z', agent: 'Codex', title: 'Sort the cake photos by date', group: null } })],
+    usage: [{ agent: 'Claude', at: ago(12), limits: [{ name: '5 hours', only: null, used: 46, resets: Date.now() + 2.4 * 3600000 }, { name: 'week', only: null, used: 63, resets: Date.now() + 3.2 * 86400000 }], tokens: { in: 2140000, cached: 38200000, out: 312000, sessions: 6, whole: false } },
+      { agent: 'Codex', at: ago(3), limits: [{ name: 'week', only: null, used: 92, resets: Date.now() + 1.3 * 86400000 }], tokens: { in: 860000, cached: 9400000, out: 71000, sessions: 4, whole: false } }, { agent: 'Mistral', at: null, limits: [], tokens: { in: 75000, cached: 340000, out: 16000, sessions: 2, whole: true } }],
     claude: [chat('Claude', 'a', 'Add dark mode to the settings page', 'bakery-site', 'working', 0, { now: 'Editing settings.css' }),
       chat('Claude', 'b', 'Which day should the bakery newsletter go out?', 'newsletter', 'needs you', 4, { last: 'Friday is when most people read it. Saturday is when the bakery is busiest. Which one?' }),
       chat('Claude', 'c', 'Explain how sign-in works', 'bakery-site', 'idle', 38, { last: 'Sign-in starts in auth.js. It checks the session cookie first.' })],
@@ -32,6 +39,6 @@ const HEALTH = {
   laptop: { system: 'macOS 15.5', node: '22.14.0', hub: '', up: ago(4 * day), cores: 10, cpu: 35, memory: { total: 32 * GB, used: 19 * GB }, disk: { total: 994 * GB, free: 412 * GB }, battery: 64 },
   desktop: { system: 'Ubuntu 24.04', node: '22.14.0', hub: '', up: ago(31 * day), cores: 24, cpu: 80, memory: { total: 64 * GB, used: 41 * GB }, disk: { total: 1900 * GB, free: 730 * GB }, battery: null },
 }
-const now = () => { say({ type: 'data', source: 'health', data: HEALTH[which] }); for (const [source, d] of Object.entries({ tasks: [], ...DATA[which]() })) say({ type: 'data', source, data: source === 'work' ? d : { items: d, problems: [] } }) }
-say({ type: 'hello', host: which, platform: 'darwin', agents: ['Claude', 'Codex', 'Mistral'], canStart: [], limits: { tasks: 60000, health: 60000, claude: 60000, codex: 60000, mistral: 60000, git: 60000, docs: 60000, work: 60000 } })
+const now = () => { say({ type: 'data', source: 'health', data: HEALTH[which] }); for (const [source, d] of Object.entries({ tasks: [], usage: [], ...DATA[which]() })) say({ type: 'data', source, data: source === 'work' ? d : { items: d, problems: [] } }) }
+say({ type: 'hello', host: which, platform: 'darwin', agents: ['Claude', 'Codex', 'Mistral'], canStart: ['Claude', 'Codex', 'Mistral'], limits: { usage: 60000, tasks: 60000, health: 60000, claude: 60000, codex: 60000, mistral: 60000, git: 60000, docs: 60000, work: 60000 } })
 now(); setInterval(now, 10000); setInterval(() => say({ type: 'beat' }), 2000); process.stdin.on('end', () => process.exit()).resume()

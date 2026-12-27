@@ -8,13 +8,13 @@ import { run } from '../util.mjs'
 const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' }
 for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) delete env[k]
 const SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'log.showSignature=false']
-const git = (cwd, args, extra = []) => run('git', ['-C', cwd, ...SAFE, ...extra, ...args], { env })
+export const git = (cwd, args, extra = []) => run('git', ['-C', cwd, ...SAFE, ...extra, ...args], { env })
 const SKIP = new Set(['node_modules', 'Library', '.Trash', '.next', 'dist', 'build'])
 const LFS = /^git-lfs (clean -- %f|smudge -- %f|filter-process)$/
 
 /** Overrides for the filter commands a repository names in its own settings, as git status can run those: { args } or { error }.
  * Git LFS stays, unless the repository names LFS extensions: those are commands too, so then every filter is off. */
-async function filtersOff(cwd) {
+export async function filtersOff(cwd) {
   const r = await git(cwd, ['config', '--list', '--show-scope', '--includes', '-z'])
   if (!r.ok) return { error: `Its settings could not be read: ${r.err}` } // not read, so not known to be safe
   const parts = r.out.split('\0'), all = [], args = []
@@ -26,6 +26,12 @@ async function filtersOff(cwd) {
     args.push('-c', `${key}=`, '-c', `${key.replace(/\.[^.]+$/, '')}.required=false`)
   }
   return { args }
+}
+/** The branch that work is merged into, as this computer last saw it: a full ref, or ''. */
+export async function baseOf(repo) {
+  const remotes = (await git(repo, ['remote'])).out.split('\n').filter(Boolean).sort((a, b) => (b === 'origin') - (a === 'origin'))
+  for (const b of [...remotes.flatMap((r) => ['HEAD', 'main', 'master'].map((n) => `refs/remotes/${r}/${n}`)), 'refs/heads/main', 'refs/heads/master']) if ((await git(repo, ['rev-parse', '--verify', '-q', `${b}^{commit}`])).ok) return b
+  return ''
 }
 /** Checkouts at most `depth` folders down: a .git folder, or the .git file of a worktree or submodule. */
 export function findCheckouts(roots, depth = 2) {
@@ -84,11 +90,7 @@ export function gitReader(roots, { active = () => [], gap = 300, now = Date.now,
     const paths = list.ok ? parseWorktrees(list.out).map((w) => w.path) : [], repo = paths[0] || start
     const out = { repo, id: common, name: repo.split(/[\\/]/).pop(), base: '', trees: [], branches: [] }
     if (!list.ok) return { ...out, error: list.err }
-    const remotes = (await git(repo, ['remote'])).out.split('\n').filter(Boolean).sort((a, b) => (b === 'origin') - (a === 'origin'))
-    let base = ''
-    for (const b of [...remotes.flatMap((r) => ['HEAD', 'main', 'master'].map((n) => `refs/remotes/${r}/${n}`)), 'refs/heads/main', 'refs/heads/master']) {
-      if ((await git(repo, ['rev-parse', '--verify', '-q', `${b}^{commit}`])).ok) { base = b; break }
-    }
+    const base = await baseOf(repo)
     out.base = base.replace(/^refs\/(remotes|heads)\//, '')
     for (const p of paths) out.trees.push(await tree(p, dirs.some((d) => inside(d, p))))
     const merged = base ? await git(repo, ['for-each-ref', 'refs/heads', `--merged=${base}`, '--format=%(refname:short)']) : { ok: true, out: '' }

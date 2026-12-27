@@ -22,6 +22,7 @@ const quietMs = (Number(cfg.quietMinutes) > 0 ? Number(cfg.quietMinutes) : 15) *
 const alertCommand = Array.isArray(cfg.alertCommand) && cfg.alertCommand.length ? cfg.alertCommand.map(String) : null
 const SILENT = cfg.silentMs || 20000 // no line for this long: the computer is offline
 const MAX_LINE = 16 * 1024 * 1024, MAX_WAITING = 16 * 1024 * 1024
+const SLOW = ['review', 'handoff'] // these read the changes in a project first, which takes a while in a big one
 const runUrl = /^https?:\/\//.test(cfg.runUrl || '') ? cfg.runUrl : null
 
 // Each source: { data, error, fresh, checked, limit }. fresh is false from a disconnect until that source is read again.
@@ -53,7 +54,7 @@ function connect(m, wait = 1000) {
   const asked = new Map() // request id -> its answer's receiver
   const ask = (o) => new Promise((resolve) => {
     const done = (r) => { clearTimeout(timer); asked.delete(o.req); resolve(r) }
-    const timer = setTimeout(() => done({ error: 'No answer yet. Look whether it happened before you try again' }), 15000)
+    const timer = setTimeout(() => done({ error: 'No answer yet. Look whether it happened before you try again' }), SLOW.includes(o.do) ? 60000 : 15000)
     asked.set(o.req, done); child.stdin.write(`${JSON.stringify(o)}\n`)
   })
   child.stderr.on('data', (d) => { errText = (errText + d).slice(-400) })
@@ -168,15 +169,16 @@ function act(req, res) {
   async function answer() {
     if (stopping) return say(503, { error: 'The hub is stopping' })
     let b; try { b = JSON.parse(Buffer.concat(parts).toString('utf8')) } catch { return say(400, { error: 'That request could not be read' }) }
-    const keys = ['machine', 'do', 'id', 'agent', 'cwd', 'mode', 'prompt', 'anyway', 'name', 'user']
+    const keys = ['machine', 'do', 'id', 'agent', 'cwd', 'mode', 'prompt', 'anyway', 'name', 'user', 'scope', 'group', 'source', 'from']
     if (!b || typeof b !== 'object' || keys.some((k) => b[k] !== undefined && typeof b[k] !== 'string')) return say(400, { error: 'That request could not be read' })
     if (Object.hasOwn(HERE, String(b.do))) {
       if (cfg.sample && CHANGES.includes(b.do)) return say(409, { error: 'This is sample data. Start your own hub to do this' })
       try { return say(200, { error: null, ...await HERE[b.do]({ id: '', name: '', user: '', ...b }) }) } catch (e) { return say(409, { error: String(e.message || e).slice(0, 300) }) }
     }
+    if (cfg.sample) return say(409, { error: 'This is sample data. Start your own hub to do this' })
     const ask = links.get(b.machine)
     if (!ask) return say(409, { error: 'That computer is not connected now' })
-    const r = await ask({ req: randomUUID(), do: b.do, id: b.id, agent: b.agent, cwd: b.cwd, mode: b.mode, prompt: b.prompt, anyway: b.anyway })
+    const r = await ask({ req: randomUUID(), do: b.do, id: b.id, agent: b.agent, cwd: b.cwd, mode: b.mode, prompt: b.prompt, anyway: b.anyway, scope: b.scope, group: b.group, source: b.source, from: b.from })
     say(r.error ? 409 : 200, r)
   }
 }

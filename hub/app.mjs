@@ -1,10 +1,10 @@
-import { AGENTS, STATIONS, ago, awaited, cards, count, data, folder, fresh, health, places, reading, same, sessions, stations, writersIn, NAMES } from './cards.mjs'
+import { AGENTS, STATIONS, ago, awaited, cards, count, data, folder, fresh, health, limits, places, reading, same, sessions, stations, suggested, tightest, toReview, workers, until, writersIn, NAMES } from './cards.mjs'
 
 // How this page reaches the hub: by itself in a browser or a window of its own, through the extension in VS Code and Cursor.
 const editor = globalThis.agentHubEditor, waiting = new Map()
 let here = editor?.getState()?.view || '', asked = 0
 const viaEditor = (type, body) => new Promise((resolve, reject) => {
-  const id = asked += 1, done = (f, v) => { clearTimeout(timer); waiting.delete(id); f(v) }, timer = setTimeout(() => done(reject, new Error('no answer')), 25000)
+  const id = asked += 1, done = (f, v) => { clearTimeout(timer); waiting.delete(id); f(v) }, timer = setTimeout(() => done(reject, new Error('no answer')), 70000)
   waiting.set(id, (v) => v ? done(resolve, v) : done(reject, new Error('no answer'))); editor.postMessage({ type, id, body })
 })
 const tellHub = async (body) => editor ? viaEditor('do', body) : (await fetch('/api/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()
@@ -16,8 +16,8 @@ const newId = () => crypto.randomUUID?.() || [...crypto.getRandomValues(new Uint
 let net = null // what is on the network, and which hub this is
 const M = new Map(), $ = (id) => document.getElementById(id)
 const COLS = [['needs', 'Needs you'], ['queue', 'Queued'], ['work', 'Working'], ['idle', 'Idle sessions'], ['git', 'To commit or merge', 'Compared with the last fetch on that computer'], ['done', 'Done, last day']]
-const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Docs']
-const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad', 'disk full': 'bad', connected: 'go', 'remote login is on': 'go', 'needs setup': 'ask' }
+const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Usage', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Docs']
+const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad', 'disk full': 'bad', connected: 'go', 'remote login is on': 'go', 'needs setup': 'ask', ready: 'go', 'changes needed': 'ask', 'nearly used up': 'ask', 'used up': 'bad' }
 const pick = { machine: null, type: null }
 const slug = (v) => v.toLowerCase().replace(/ /g, '-'), viewNow = () => VIEWS.find((v) => slug(v) === section()) || (net && !M.size ? 'Computers' : 'Tasks')
 const el = (t, c, ...k) => { const e = document.createElement(t); if (c) e.className = c; e.append(...k.filter((x) => x != null && x !== '')); return e }
@@ -86,31 +86,48 @@ function openCard(c) {
   const detail = el('div'), acts = el('div'), say = el('div', 'msg'); say.setAttribute('role', 'status')
   if (c.task) {
     const t = el('textarea'); t.rows = 4; t.maxLength = 50000
-    const send = button('Send', async () => { if (await act({ do: 'reply', machine: c.task.machine, id: c.task.id, prompt: t.value }, say, send)) t.value = '' }, 'go-btn')
+    let sure
+    const send = button('Send', async () => { const ok = await act({ do: 'reply', machine: c.task.machine, id: c.task.id, prompt: t.value, anyway: sure }, say, send); sure = !ok && /changing files in that folder/.test(say.textContent) ? 'yes' : undefined; send.textContent = sure ? 'Send anyway' : 'Send'; if (ok) t.value = '' }, 'go-btn')
     const stop = button('Stop', async () => { if (await act({ do: 'stop', machine: c.task.machine, id: c.task.id }, say, stop)) say.textContent = 'Stopping' })
     acts.append(el('div', 'when-idle', ...field('Reply', t), el('div', 'acts', send)), el('div', 'acts when-working', stop), say)
   }
-  panel(c.title, detail, acts); shown = { key: c.key, detail, acts, card: c }; fillPanel(cards(machines()))
+  const w = c.work, next = w ? el('div', 'acts') : null, look = w && button('Review', () => openReview(w)), hand = w && button(w.review ? 'Have it fixed' : 'Hand over', () => openStart(w))
+  if (w) next.append(look, hand)
+  panel(c.title, detail, acts, next); shown = { key: c.key, detail, acts, look, hand, card: c }; fillPanel(cards(machines()))
 }
 const HELP = { clash: 'Let one finish or stop it first, or give one of them its own copy of the project (git worktree).', git: 'To commit or push this, open that folder in VS Code, or start a task there.', order: 'Orders are changed in the studio, not here.', session: 'Answer this session in the window it runs in.' }
+const helps = (m) => !!(m?.online && m.canStart?.length && m.reads.includes('usage')) // an older Agent Hub there cannot review or hand over
+/** The other reviews of the very same changes. */
+const siblings = (t) => t?.from?.kind === 'review' && t.from.group ? sessions(M.get(t.machine) || { sources: {} }, 'tasks').filter((x) => x.id !== t.id && x.from?.group === t.from.group) : []
 function fillPanel(list) {
   if (!shown) return
   if (shown.live) { shown.live(); return }
   const now = list.find((x) => x.key === shown.key), c = now || shown.card, t = c.task
   if (now) shown.card = now
-  refill(shown.detail, [c.state, c.off, c.machine, c.subs, t, !now], () => [
+  if (c.work) {
+    const w = c.work, m = machines().find((x) => x.id === w.machine), busy = t ? t.state === 'working' : c.state === 'working'
+    shown.look.hidden = !helps(m) || busy || w.review || !now || !toReview(m, w.cwd); shown.hand.hidden = !helps(m) || busy || w.source === 'git' || !now
+  }
+  const also = siblings(t)
+  refill(shown.detail, [c.state, c.off, c.machine, c.subs, t, !now, also.map((x) => [x.agent, x.state, x.verdict])], () => [
     el('div', TONE[c.state] || 'dim', c.state + (c.machine ? ` on ${c.machine}` : '') + (c.off ? ', last known, not live' : '')), now ? null : el('p', 'ask', 'This is no longer on the board.'),
     ...(t ? [el('p', '', `${t.agent} in ${t.cwd}`), el('p', 'dim', t.mode === 'edit' ? 'May change files in that folder' : 'May only read'), t.error ? el('p', 'bad', t.error) : null, t.refused.length ? el('p', 'ask', `Was not allowed to use: ${t.refused.join(', ')}`) : null,
-      ...t.turns.flatMap((x, i) => [el('div', 'turn', el('div', 'who', 'You'), el('pre', '', x.prompt)), x.answer || i === t.turns.length - 1 ? el('div', 'turn', el('div', 'who', t.agent), el('pre', '', x.answer || (t.state === 'working' ? 'Working' : 'No answer'))) : null]), t.now ? el('p', 'go', `Now: ${t.now}`) : null]
+      ...t.turns.flatMap((x, i) => [el('div', 'turn', el('div', 'who', 'You'), el('pre', '', x.prompt)), x.answer || i === t.turns.length - 1 ? el('div', 'turn', el('div', 'who', t.agent), el('pre', '', x.answer || (t.state === 'working' ? 'Working' : 'No answer'))) : null]), t.now ? el('p', 'go', `Now: ${t.now}`) : null,
+      ...(also.length ? [el('h3', '', 'Other reviews of the same changes'), ...also.map((x) => { const b = button(`${x.agent}: ${x.verdict || x.state}`, () => { const o = cards(machines()).find((k) => k.task?.id === x.id); if (o) openCard(o) }); return el('p', '', b) })] : [])]
       : [...c.subs.map((x) => el('p', '', x)), el('p', 'dim', c.state === 'same folder' ? HELP.clash : HELP[c.type] || '')])])
   if (t) { const w = t.state === 'working'; shown.acts.querySelector('.when-idle').hidden = w; shown.acts.querySelector('.when-working').hidden = !w && t.state !== 'stalled' }
 }
-$('new').onclick = () => {
+/** An agent's name in a list, with how much of its plan is used when that is known. */
+const agentOption = (m, a) => { const l = m && tightest(m, a), o = el('option', '', l ? `${a} (${l.used}% of its ${l.name} used)` : a); o.value = a; return o }
+$('new').onclick = () => openStart()
+/** The form that starts a task. `from`: the work that another agent goes on with, or a review whose findings it puts right. */
+function openStart(from) {
   const able = machines().filter((m) => m.online && m.canStart?.length)
   if (!able.length) {
     panel('New task', el('p', '', 'No connected computer lets the hub start tasks yet.'), el('p', '', 'On each computer where it may, set "allowStart": true in collector.json in the Agent Hub folder, then restart the hub.')); return
   }
   const what = el('textarea'); what.rows = 6; what.maxLength = 50000
+  if (from) what.value = from.review ? 'Put right what this review found. If a finding is wrong, leave it and say why.' : 'Go on with this work from where it stopped, and finish it.'
   const where = el('select', '', el('option', '', 'Choose a folder')); where.options[0].value = ''
   for (const m of able) for (const g of places(m)) {
     const group = el('optgroup'); group.label = able.length > 1 ? `${g.name} on ${m.name}` : g.name
@@ -118,10 +135,10 @@ $('new').onclick = () => {
     where.append(group)
   }
   const who = el('select'), note = el('p', 'dim'), warn = el('p', 'ask'), say = el('div', 'msg'); say.setAttribute('role', 'status')
-  const target = () => { const [id, cwd] = where.value ? JSON.parse(where.value) : []; return { m: M.get(id), cwd } }
-  const agentsFor = () => { const list = target().m?.canStart || [...new Set(able.flatMap((m) => m.canStart))], old = who.value; who.replaceChildren(...list.map((a) => el('option', '', a))); if (list.includes(old)) who.value = old }
+  const target = () => { if (from) return { m: M.get(from.machine), cwd: from.cwd }; const [id, cwd] = where.value ? JSON.parse(where.value) : []; return { m: M.get(id), cwd } }
+  const agentsFor = () => { const list = target().m?.canStart || [...new Set(able.flatMap((m) => m.canStart))], old = who.value; who.replaceChildren(...list.map((a) => agentOption(target().m, a))); if (list.includes(old)) who.value = old }
   const radio = (v, label, on) => { const r = el('input'); r.type = 'radio'; r.name = 'mode'; r.value = v; r.checked = on; return el('label', '', r, ` ${label}`) }
-  const modes = el('fieldset', '', el('legend', '', 'What it may do'), radio('read', 'Only read', true), radio('edit', 'Change files in that folder', false))
+  const modes = el('fieldset', '', el('legend', '', 'What it may do'), radio('read', 'Only read', !from || (from.mode === 'read' && !from.review)), radio('edit', 'Change files in that folder', !!from && (from.mode !== 'read' || from.review)))
   const mode = () => modes.querySelector('input:checked').value
   warn.setAttribute('role', 'status')
   /** Who else works in the chosen folder, when this task would change files too. */
@@ -143,12 +160,38 @@ $('new').onclick = () => {
     if (!what.value.trim() || !m) { say.className = 'msg bad'; say.textContent = what.value.trim() ? 'Choose a folder' : 'Write what should be done'; (m ? what : what.value.trim() ? where : what).focus(); return }
     const now = clash(); if (now && now !== seen) { seen = now; say.className = 'msg ask'; say.textContent = 'Someone else has begun to work there. Press again to start anyway'; return }
     const mine = panels
-    if (await act({ do: 'start', machine: m.id, id, agent: who.value, cwd, mode: mode(), prompt: what.value, anyway: now ? 'yes' : undefined }, say, start)) { id = newId(); if (panels !== mine || !$('panel').open) return; goTo('tasks'); pick.type = pick.machine = null; $('panel').close(); draw() }
+    if (await act({ ...(from ? { do: 'handoff', source: from.source, from: from.id } : { do: 'start', cwd }), machine: m.id, id, agent: who.value, mode: mode(), prompt: what.value, anyway: now ? 'yes' : undefined }, say, start)) { id = newId(); if (panels !== mine || !$('panel').open) return; goTo('tasks'); pick.type = pick.machine = null; $('panel').close(); draw() }
   }, 'go-btn')
   const changed = () => { explain(); seen = clash() }
   where.onchange = () => { agentsFor(); changed() }; who.onchange = explain; for (const r of modes.querySelectorAll('input')) r.onchange = changed
-  agentsFor(); changed()
-  panel('New task', ...field('What should be done', what), ...field('Folder', where), ...field('Agent', who), modes, note, warn, el('div', 'acts', start), say); what.focus()
+  agentsFor(); if (from) who.value = suggested(target().m, from.review ? [] : [from.agent]) || who.value
+  changed()
+  const gets = from && el('p', 'dim', `It gets what you asked ${from.agent}, the last answer, and which files changed, along with this text. All of that goes to the service of the agent you choose.${from.source === 'tasks' ? '' : ` ${from.agent}'s own window stays open; do not go on in it at the same time.`}`)
+  panel(from ? `${from.review ? 'Have it fixed' : 'Hand over'}: ${from.title}` : 'New task', from && el('p', '', `${folder(from.cwd)} on ${M.get(from.machine)?.name || from.machine}`), ...field('What should be done', what), ...(from ? [] : field('Folder', where)), ...field('Agent', who), gets, modes, note, warn, el('div', 'acts', start), say); what.focus()
+}
+
+/** The form that has other agents look at the changes in a checkout. */
+function openReview(w) {
+  const m = M.get(w.machine), has = m && toReview(m, w.cwd); if (!has) return
+  const pickBox = (type, name, v, label, on) => { const r = el('input'); r.type = type; r.name = name; r.value = v; r.checked = on; return el('label', '', r, ` ${label}`) }
+  const by = [w.agent, ...workers(m, w.cwd)], first = suggested(m, by)
+  const who = el('fieldset', '', el('legend', '', 'Who should review'), ...m.canStart.map((a) => pickBox('checkbox', 'who', a, `${agentOption(m, a).textContent}${by.includes(a) ? ', which worked on this' : ''}`, a === first)))
+  const scope = el('fieldset', '', el('legend', '', 'What to review'), pickBox('radio', 'scope', 'uncommitted', `What is not committed (${count(has.changed, 'file', 'files')})`, !!has.changed), pickBox('radio', 'scope', 'all', 'Everything not merged yet, commits too', !has.changed))
+  scope.querySelector('input').disabled = !has.changed
+  const ask = el('textarea'), say = el('div', 'msg'), warn = el('p', 'ask'), group = newId(), ids = new Map(); ask.rows = 3; ask.maxLength = 4000; say.setAttribute('role', 'status'); warn.setAttribute('role', 'status')
+  const at = writersIn(m, w.cwd); warn.textContent = at.length ? `${at.map((s) => s.agent).join(' and ')} may be changing files there now. The review is of the files as they are when you start it.` : ''
+  const go = button('Start review', async () => {
+    const chosen = [...who.querySelectorAll('input:checked:not(:disabled)')], mine = panels, wrong = []
+    if (!chosen.length) { say.className = 'msg bad'; say.textContent = 'Choose who should review'; return }
+    for (const box of chosen) {
+      const a = box.value; if (!ids.has(a)) ids.set(a, newId())
+      if (await act({ do: 'review', machine: w.machine, id: ids.get(a), agent: a, cwd: w.cwd, scope: scope.querySelector('input:checked').value, prompt: ask.value, group }, say, go)) { box.checked = false; box.disabled = true } else wrong.push(`${a}: ${say.textContent}`)
+      if (panels !== mine || !$('panel').open) return
+    }
+    if (wrong.length) { say.className = 'msg bad'; say.textContent = `Not started. ${wrong.join('. ')}`; return }
+    goTo('tasks'); pick.type = pick.machine = null; $('panel').close(); draw()
+  }, 'go-btn')
+  panel(`Review ${w.title}`, el('p', '', `${folder(has.path)} on ${m.name}`), who, scope, ...field('Look most of all at (optional)', ask), el('p', 'dim', 'Each one gets the changes as text and can only read. They go to that agent\'s service. Files that usually hold keys or passwords are named, not passed on.'), warn, el('div', 'acts', go), say); who.querySelector('input').focus()
 }
 
 // The computers, what is on the network, and the other hubs here.
@@ -269,6 +312,17 @@ const PAGES = {
     return [el('h3', '', m.name), old(m, ...AGENTS), table(['Agent', 'Working', 'Open', 'The hub may start it'], m.agents.map((a) => [a, list.filter((s) => s.agent === a && s.state === 'working').length, open.filter((s) => s.agent === a).length, m.canStart?.includes(a) ? 'Yes' : 'No']), [1, 2]),
       el('h3', '', `Open sessions on ${m.name}`), open.length ? table(['Session', 'Agent', 'State', 'Last active'], open.map((s) => [s.title, s.agent, toned(s.state), ago(s.at)])) : el('div', 'dim', 'None')]
   }),
+  Usage: (all) => {
+    const big = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${Math.round(n / 1e3)} K` : String(n)
+    const bar = (n) => { const f = el('div', `fill${n >= 90 ? ' full' : ''}`), t = el('div', 'track wide', f); f.style.width = `${Math.min(100, Math.max(n, 1))}%`; return t }
+    return [el('div', 'dim', 'How much of each plan is used, as the agent itself last wrote it down. The hub asks no service, so a figure can be old: "Seen" says how old. More may be used by now.'), ...all.filter((m) => !m.off).flatMap((m) => {
+      const items = data(m, 'usage')?.items || [], plans = limits(m), none = items.filter((u) => !u.limits.length).map((u) => u.agent), spent = items.filter((u) => u.tokens)
+      return [el('h3', '', all.length > 1 ? `Plan limits on ${m.name}` : 'Plan limits'), ...unread(m, 'usage'), old(m, 'usage'),
+        !m.sources.usage ? el('div', 'dim', !m.online ? 'Not connected' : m.reads.includes('usage') ? 'Reading' : 'It has an older Agent Hub, which does not report this') : plans.length ? table(['Agent', 'Limit', '', 'Used', 'Starts again', 'Seen'], plans.map((l) => [l.agent, l.name.replace(/^./, (x) => x.toUpperCase()) + (l.only ? `, ${l.only} only` : ''), l.used == null ? '' : bar(l.used), l.used == null ? 'Not known yet' : `${l.used}%`, l.used == null ? 'Has started again since' : l.resets ? `in ${until(l.resets)}` : '', l.at ? past(l.at) : '']), [3]) : el('div', 'dim', 'No agent here has written down a limit'),
+        none.length ? el('div', 'dim', `${none.join(' and ')} ${none.length === 1 ? 'does' : 'do'} not write down a limit here`) : '',
+        ...(spent.length ? [el('h3', '', all.length > 1 ? `Tokens on ${m.name}, last 24 hours` : 'Tokens, last 24 hours'), table(['Agent', 'Sessions', 'New input', 'Input from cache', 'Output'], spent.map((u) => [u.agent + (u.tokens.whole ? ' *' : ''), u.tokens.sessions, big(u.tokens.in), big(u.tokens.cached), big(u.tokens.out)]), [1, 2, 3, 4]), spent.some((u) => u.tokens.whole) ? el('div', 'dim', '* Counted over the whole of each session that was active in that time') : ''] : [])]
+    })]
+  },
   Insights: (all) => {
     const c = cards(all), by = {}
     for (const x of c.filter((k) => k.kind === 'order')) by[x.state] = (by[x.state] || 0) + 1

@@ -1,6 +1,6 @@
 # Agent Hub
 
-One live page showing what your coding agents are doing on all your computers, and the git work they have left uncommitted, unpushed or unmerged. If you allow it, you can start new Claude, Codex and Mistral tasks from it too.
+One live page showing what your coding agents are doing on all your computers, and the git work they have left uncommitted, unpushed or unmerged. If you allow it, you can start new Claude, Codex and Mistral tasks from it too, have one agent review another's work, and hand work over when an agent runs out.
 
 It reads the session files that Claude Code, Codex and Mistral Vibe already write, so chats open in VS Code appear without any setup in VS Code.
 
@@ -60,6 +60,10 @@ To look at it first with sample data: `AGENT_HUB_CONFIG=examples/demo.json npm s
 
 **Can I run agents from it?** Yes, once you allow it on a computer (see [Starting tasks](#starting-tasks)). You can start a task, reply to it and stop it. Chats you opened yourself can be watched, not answered.
 
+**Can one agent check another's work?** Yes. **Review** on a card has one or more agents look at the changes, without being able to change anything (see [Reviews](#reviews)).
+
+**What if an agent reaches its limit?** The Usage section shows how much of each plan is used, and a card warns you at 90%. **Hand over** has another agent go on with the work (see [Handing over](#handing-over)).
+
 **Can I add another AI?** Yes, with some code: two small files for an AI that has a command of its own (see [Adding an agent](#adding-an-agent)).
 
 ## Four ways to see it
@@ -103,6 +107,8 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 | `agent-hub status` | Every computer, what needs you and what is running (`--json` for scripts) |
 | `agent-hub run claude "explain this project"` | Starts a task in this folder. It may only read, unless you add `--edit` |
 | `agent-hub run laptop codex "fix the tests" --in my-app --edit` | The same on another computer, in a project there |
+| `agent-hub review codex` | Has Codex look at the changes in this folder. `all` asks every agent; `--uncommitted` leaves commits out |
+| `agent-hub usage` | How much of each agent's plan is used (`--json` for scripts) |
 | `agent-hub add <ssh host>` | Checks another computer and adds it |
 | `agent-hub --hub work` | A separate hub called "work". Every command here takes `--hub` |
 | `agent-hub hubs` | The hubs on this computer |
@@ -114,7 +120,7 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 
 ## What it shows
 
-A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has Agents, [Computers](#computers), [Network](#network), Insights, Code base, Apps (your projects) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
+A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has Agents, [Usage](#usage), [Computers](#computers), [Network](#network), Insights, Code base, Apps (your projects) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
 
 | Cards | Source |
 |---|---|
@@ -135,6 +141,7 @@ While something is read for the first time after the hub started, its column say
 | Git work | Every git repository and worktree in your project folders. Each one gets a `git status`, one after the other so the computer stays quick. The first round takes a minute or more when you have many or large projects | A project an agent is working in: about every half minute. The others: every 10 to 30 minutes |
 | Docs | The newest Markdown files in the same project folders | About every minute |
 | Health | The system's own figures for processor, memory, disk and battery | Every 10 seconds |
+| Usage | The same session files, and the plan figures in `~/.claude.json` | Every minute |
 
 The project folders are `~/Documents`, `~/Projects`, `~/Developer`, `~/code` and `~/src`, two levels down. Choose others with `roots` in `collector.json`.
 
@@ -146,6 +153,7 @@ The project folders are `~/Documents`, `~/Projects`, `~/Developer`, `~/code` and
 | looping | It took the very same step 5 times in a row |
 | out of usage, failed | Its last answer was an error from its service |
 | stalled | A Codex turn that wrote nothing for 10 minutes, or a task whose runner is gone |
+| nearly used up, used up | An agent wrote down that 90% or all of its plan is used |
 | same folder | Two or more agents that may change files are working in one checkout. Each git worktree counts as its own |
 
 These are signs, not proof: nothing is stopped for you. Agents known to be reading only do not count as a collision. While git work could not be read lately, which its own card says, a collision may be missed or be out of date. A chat in VS Code does count, because it may change files. New task and `agent-hub run --edit` warn before they start a second one.
@@ -168,8 +176,44 @@ Off until you set `"allowStart": true` in `collector.json` on a computer. Each c
 - The agents use your own sign-in and count towards your plan. Your hooks and settings for that folder apply.
 - At most 3 tasks run at once on a computer (`maxTasks`).
 - A task goes on when the hub or the connection stops. A restart of its computer ends it; its card then says "stalled", and a reply continues it.
-- What you asked, the answers and the agent's output (up to 100 MB a turn) are kept in `~/.agent-hub/tasks`, readable only by you, until you delete them. The page shows a task's last 6 turns.
+- What you asked, what a reviewer or the next agent was told, the answers and the agent's output (up to 100 MB a turn) are kept in `~/.agent-hub/tasks`, readable only by you, until you delete them. The page shows a task's last 6 turns.
 - The page has no login. With this on, **any program or user on the hub's computer can start agents as you**. Leave it off on a shared computer.
+
+## Reviews
+
+Open a card of finished work, or of a folder under "To commit or merge", and press **Review**. Choose who should look: one agent, or several at once, who then all get the very same changes and do not see each other's answers. An agent that did not work on it is chosen for you.
+
+- **What they get:** the changes as text, either only what is not committed or everything not merged yet, new files included. They can also read the other files in that project, and can change nothing.
+- **What comes back:** a card under Done that says "ready" or "changes needed", with the problems found. The folder's own card shows the verdict too. **Have it fixed** gives the findings to an agent of your choice.
+- **What is left out:** files that usually hold keys or passwords (`.env`, `*.pem`, `credentials.json` and the like), files that are not text, and very long ones. The card names each. This goes by the file's name only, so a password inside another file is passed on, and Claude and Codex could still open a file they were asked not to.
+- In a terminal: `agent-hub review all --wait` prints the answers and ends with code 1 when changes are needed, so a script can use it.
+
+A review is an opinion, not a test. Two agents that agree can still both be wrong.
+
+## Handing over
+
+Press **Hand over** on a card whose agent has stopped: it reached its limit, failed, or you want another to finish. The next agent works in the same folder and gets what you asked before, the last answer, the branch, and which files changed. Your own text on top says what to do now.
+
+- A task that still works must be stopped first. A stalled one is ended for you, so that two never work at once.
+- A chat in VS Code can be handed over too, but its window stays open: do not go on in it at the same time.
+- The old card then moves to Done and says who took over.
+- Nothing is handed over by itself: you choose when, and to whom.
+
+What is passed on in a review or a handover goes to the service of the agent you choose, as anything you ask it does. Both need `"allowStart": true` on that computer.
+
+## Usage
+
+How much of each plan is used, when it starts again, and the tokens of the last 24 hours:
+
+![The usage section with made-up sample data: how much of each plan is used and the tokens of the last day](docs/usage.png)
+
+| Agent | Plan limits | Where from |
+|---|---|---|
+| Claude | Yes | Claude Code's own last look, kept in `~/.claude.json`. The figure can be hours old |
+| Codex | Yes | Written into the session after each answer |
+| Mistral | No, only tokens | Vibe writes down no limit |
+
+The hub asks no service, so "Seen" says how old each figure is. More may be used by now. Once the plan has started again, the figure is shown as not known until the agent writes a new one. Costs in money are not shown, because none of them writes that down for a plan.
 
 ## Computers
 
@@ -231,14 +275,14 @@ Hubs on different computers on one network know nothing of each other either. A 
 - Anything that could not be read becomes a card under "Needs you". An empty column means it was read and nothing was found.
 - Nothing is fetched. "Not merged", "unpushed" and "local only" compare with the last fetch on that computer, so a branch merged on the server since then still shows.
 - `git status` is heavy on large repositories, so a checkout nobody is working in is read every 10 minutes, or up to 30 when the computer is busy. Its card says when it was checked. Changes inside submodules are not counted for the parent repository.
-- The session files are not a documented interface of either tool, so an update may change them. How they record a used-up plan has not been checked against a real case.
+- The session files are not a documented interface of either tool, so an update may change them. How they record a used-up plan has not been checked against a real case. The same goes for the plan figures under Usage.
 
 ## Privacy and safety
 
 - The page answers only on the computer running the hub. It has no login, so do not expose the port. Other programs and users on that computer can read it.
 - The page shows the last message of each session. That text travels only over your own SSH connections.
 - The hub looks at the network only as described under [Computers](#computers) and [Network](#network). What it finds stays on this computer.
-- The collectors only read, apart from the tasks you start, and do not open key or login files. Git runs with optional locks, hooks, file monitors, network access and a repository's own filter commands turned off (Git LFS stays on, unless the repository adds commands to it).
+- The collectors only read, apart from the tasks you start, and do not open key or login files. From `~/.claude.json`, which also holds your account's name and settings, only the plan figures are used. A review reads new files that git does not know yet, except those named above. Git runs with optional locks, hooks, file monitors, network access and a repository's own filter commands turned off (Git LFS stays on, unless the repository adds commands to it).
 - `machines.json` and `collector.json` name commands that run as you. Your work plug-in is your own code: Agent Hub cannot limit what it does.
 
 ## Adding an agent

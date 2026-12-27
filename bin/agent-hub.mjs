@@ -7,7 +7,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
-import { AGENTS, cards, checkoutOf, count, data, folder, fresh, places, same, sessions, writersIn } from '../hub/cards.mjs'
+import { AGENTS, ago, cards, checkoutOf, count, data, folder, fresh, limits, places, same, sessions, until, writersIn } from '../hub/cards.mjs'
 import { clean, enlist, examine, isHost, prepare } from '../hub/computers.mjs'
 import { VERSION, agentHub as called, hubDir, isName, makeHub, namedHubs, settings, top } from '../hub/config.mjs'
 import { run } from '../collector/util.mjs'
@@ -23,6 +23,10 @@ const HELP = `agent-hub ${VERSION}: see and run your coding agents on all your c
         --edit      let it change files (without this it may only read)
         --anyway    start even when another agent is changing files there
         --wait      wait for the answer and print it
+  agent-hub review [computer] <agent>         Have an agent look at the changes in this folder, or --in <project or folder>. "all" asks every agent
+        --uncommitted  only what is not committed yet (without this: everything not merged)
+        --wait      wait for the answers and print them. Ends with code 1 when changes are needed
+  agent-hub usage [--json]                    How much of each agent's plan is used, as the agent last wrote it down
   agent-hub add <ssh host> [--name <name>]    Check another computer and add it to the hub
         --at <folder>          where Agent Hub is on it, if it is not found
         --command <command>    how to start its collector, if it is not found (Windows)
@@ -47,7 +51,7 @@ if (which >= 0) {
   if (!name || !isName(name)) { console.error('Use: agent-hub --hub <name>, with small letters, digits and "-"'); process.exit(1) }
   process.env.AGENT_HUB_NAME = name; delete process.env.AGENT_HUB_CONFIG; delete process.env.AGENT_HUB_PORT
 }
-const { values: opt, positionals: [cmd = 'open', ...rest] } = (() => { try { return parseArgs({ args: argv, allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, 'no-open': { type: 'boolean' }, in: { type: 'string' }, edit: { type: 'boolean' }, anyway: { type: 'boolean' }, wait: { type: 'boolean' }, name: { type: 'string' }, at: { type: 'string' }, command: { type: 'string' } } }) } catch (e) { console.error(e.message); process.exit(1) } })()
+const { values: opt, positionals: [cmd = 'open', ...rest] } = (() => { try { return parseArgs({ args: argv, allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, 'no-open': { type: 'boolean' }, in: { type: 'string' }, edit: { type: 'boolean' }, anyway: { type: 'boolean' }, wait: { type: 'boolean' }, uncommitted: { type: 'boolean' }, name: { type: 'string' }, at: { type: 'string' }, command: { type: 'string' } } }) } catch (e) { console.error(e.message); process.exit(1) } })()
 const { cfg, port, path: cfgPath, name: hubIs } = await (async () => {
   try {
     const name = process.env.AGENT_HUB_NAME
@@ -182,9 +186,10 @@ function pickFolder(m, want) {
   return fail(`No project called ${clean(want)} was found on ${clean(m.name)}. The hub knows:\n${groups.map((g) => `  ${g.repo ? clean(g.name) : g.folders.map((f) => clean(f.path)).join('\n  ')}`).join('\n')}`)
 }
 async function piped() { const parts = []; for await (const d of process.stdin) parts.push(d); return Buffer.concat(parts).toString('utf8') }
-async function runTask(pos, opt) {
-  if (pos.length < 2 || pos.length > 3) fail('Use: agent-hub run [computer] <agent> "<task>"\nPut the whole task in quotes')
-  const [agentWord, words] = pos.slice(-2), named = pos.length === 3 ? pos[0] : null
+async function post(body, ms = 20000) { return (await fetch(`${base}/api/do`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) })).json() }
+async function runTask(pos, opt, review = false) {
+  if (review ? pos.length < 1 || pos.length > 2 : pos.length < 2 || pos.length > 3) fail(review ? 'Use: agent-hub review [computer] <agent>, or "all" for every agent' : 'Use: agent-hub run [computer] <agent> "<task>"\nPut the whole task in quotes')
+  const [agentWord, words] = review ? [pos.at(-1), 'review'] : pos.slice(-2), named = pos.length === (review ? 2 : 3) ? pos[0] : null
   const here = cfg.machines.find((m) => (m.type || 'local') === 'local')
   if (!named && !here) fail('This computer is not one of the hub\'s. Name the computer first')
   const isIt = (m) => m.id === named || String(m.name || m.id).toLowerCase() === String(named).toLowerCase()
@@ -208,25 +213,60 @@ async function runTask(pos, opt) {
     if (!told) { told = true; console.error(`Waiting for the first reading of ${clean(m.name)}`) }
     await wait(500)
   }
+  if (review) return runReview(m, agentWord, pickFolder(m, want), opt)
   const agent = m.canStart.find((a) => a.toLowerCase() === agentWord.toLowerCase())
   if (!agent) fail(`${clean(agentWord)} cannot be started on ${clean(m.name)}. It has: ${m.canStart.map(clean).join(', ') || 'no agent the hub can start'}`)
   const cwd = pickFolder(m, want), others = opt.edit ? writersIn(m, cwd) : []
   if (others.length && !opt.anyway) fail(`Not started: ${others.map((s) => `${clean(s.agent)} (${clean(s.title)})`).join(' and ')} may be changing files in ${clean(cwd)} now, and two at once can undo each other's work.\nTo start all the same, add --anyway`)
   const id = randomUUID()
-  const r = await (await fetch(`${base}/api/do`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ do: 'start', machine: m.id, id, agent, cwd, mode: opt.edit ? 'edit' : 'read', prompt, anyway: opt.anyway ? 'yes' : undefined }), signal: AbortSignal.timeout(20000) })).json()
+  const r = await post({ do: 'start', machine: m.id, id, agent, cwd, mode: opt.edit ? 'edit' : 'read', prompt, anyway: opt.anyway ? 'yes' : undefined })
   if (r.error) fail(`${clean(r.error)}${/changing files in that folder/.test(r.error) ? '. To start all the same, add --anyway' : ''}`)
   const note = `${clean(agent)} has started on ${clean(m.name)} in ${clean(cwd)}. It ${opt.edit ? 'may change files there' : 'can only read'}.`
   if (!opt.wait) { say(`${note}\nFollow, answer or stop it: ${shown}`); return }
   console.error(note)
+  const t = await ended(entry.id, id)
+  const answer = cleanLines(t.turns.at(-1).answer).trim(); if (answer) say(answer)
+  if (t.state === 'done' || (t.state === 'needs you' && !t.refused.length)) return
+  fail(t.refused.length ? `It was not allowed to use: ${t.refused.map(clean).join(', ')}` : `It ${t.state === 'stopped' ? 'was stopped' : 'did not finish'}${t.error ? `: ${clean(t.error)}` : ''}`)
+}
+
+/** Waits until a task has ended, and gives it. */
+async function ended(machine, id) {
   for (let lost = 0; ;) {
     await wait(1000)
-    let now; try { now = await find(); lost = 0 } catch { lost += 1; if (lost > 30) fail(`The hub stopped answering. The task may still run. Look on the dashboard: ${shown}`); continue }
-    const t = fresh(now, 'tasks') && sessions(now, 'tasks').find((x) => x.id === id)
-    if (!t || t.state === 'working') continue
-    const answer = cleanLines(t.turns.at(-1).answer).trim(); if (answer) say(answer)
-    if (t.state === 'done' || (t.state === 'needs you' && !t.refused.length)) return
-    fail(t.refused.length ? `It was not allowed to use: ${t.refused.map(clean).join(', ')}` : `It ${t.state === 'stopped' ? 'was stopped' : 'did not finish'}${t.error ? `: ${clean(t.error)}` : ''}`)
+    let now; try { now = (await machines()).find((m) => m.id === machine); lost = 0 } catch { lost += 1; if (lost > 30) fail(`The hub stopped answering. The task may still run. Look on the dashboard: ${shown}`); continue }
+    const t = now && fresh(now, 'tasks') && sessions(now, 'tasks').find((x) => x.id === id)
+    if (t && t.state !== 'working') return t
   }
+}
+async function runReview(m, word, cwd, opt) {
+  const agents = word.toLowerCase() === 'all' ? m.canStart : m.canStart.filter((a) => a.toLowerCase() === word.toLowerCase()), group = randomUUID(), begun = []
+  if (!agents.length) fail(`${clean(word)} cannot be started on ${clean(m.name)}. It has: ${m.canStart.map(clean).join(', ') || 'no agent the hub can start'}`)
+  if (!m.reads.includes('usage')) fail(`${clean(m.name)} has an older Agent Hub, which cannot review. Update the folder there`)
+  let bad = 0
+  for (const agent of agents) {
+    const id = randomUUID(), r = await post({ do: 'review', machine: m.id, id, agent, cwd: checkoutOf(m, cwd), scope: opt.uncommitted ? 'uncommitted' : 'all', group }, 65000)
+    if (r.error) { bad += 1; console.error(`${clean(agent)}: ${clean(r.error)}`) } else { begun.push({ id, agent }); console.error(`${clean(agent)} is reviewing ${clean(folder(cwd))} on ${clean(m.name)}. It can only read`) }
+  }
+  if (!begun.length) fail('No review was started')
+  if (!opt.wait) { say(`Read the answers on the dashboard: ${shown}`); if (bad) process.exitCode = 1; return }
+  for (const { id, agent } of begun) {
+    const t = await ended(m.id, id), answer = cleanLines(t.turns.at(-1).answer).trim()
+    if (t.verdict !== 'ready') bad += 1
+    say(`${agents.length > 1 ? `== ${clean(agent)}\n` : ''}${answer || `No answer: ${clean(t.error || t.state)}`}${agents.length > 1 ? '\n' : ''}`)
+    if (answer && !t.verdict) console.error(`${clean(agent)} gave no clear verdict${t.error ? `: ${clean(t.error)}` : ''}`)
+  }
+  if (bad) process.exitCode = 1
+}
+async function usage(opt) {
+  const h = await hub()
+  if (h === false) fail(OTHER)
+  if (!h) fail(`The hub is not running. Start it with: ${agentHub}`)
+  const all = (await machines()).filter((m) => !m.off), rows = all.flatMap((m) => limits(m).map((l) => ({ computer: m.name, live: fresh(m, 'usage'), ...l })))
+  if (opt.json) { say(JSON.stringify({ limits: rows, tokens: all.flatMap((m) => (data(m, 'usage')?.items || []).filter((u) => u.tokens).map((u) => ({ computer: m.name, agent: u.agent, ...u.tokens }))) }, null, 2)); return }
+  for (const m of all) if (!m.sources.usage) say(`${clean(m.name)}: ${!m.online ? 'offline' : m.reads.includes('usage') ? 'the first reading is under way' : 'it has an older Agent Hub, which does not report this'}`)
+  if (!rows.length && all.some((m) => m.sources.usage)) say('No agent has written down a limit')
+  for (const l of rows) say(`${all.length > 1 ? `${clean(l.computer)}  ` : ''}${clean(l.agent).padEnd(8)} ${clean(l.name + (l.only ? `, ${l.only} only` : '')).padEnd(18)} ${l.used == null ? 'started again since the last figure' : `${String(l.used).padStart(3)}% used${l.resets ? `, starts again in ${until(l.resets)}` : ''}`}${l.at ? `  (seen ${ago(l.at) === 'now' ? 'just now' : `${ago(l.at)} ago`})` : ''}`)
 }
 
 function reportLines(name, { report: d, error, hint: h }) {
@@ -300,17 +340,19 @@ async function service(what) {
 
 try {
   // An option that does nothing here is refused, so that a misplaced one is noticed.
-  const takes = { open: ['no-open'], status: ['json'], run: ['in', 'edit', 'anyway', 'wait'], add: ['name', 'at', 'command'] }[cmd] || []
+  const takes = { open: ['no-open'], status: ['json'], run: ['in', 'edit', 'anyway', 'wait'], review: ['in', 'uncommitted', 'wait'], usage: ['json'], add: ['name', 'at', 'command'] }[cmd] || []
   if (opt.version) say(VERSION)
   else if (opt.help || cmd === 'help') say(HELP)
   else {
     for (const k of Object.keys(opt)) if (!takes.includes(k)) fail(`--${k} has no meaning for "agent-hub ${cmd}". See: agent-hub help`)
-    const most = { run: 3, add: 1, service: 1 }[cmd] ?? 0
-    if (rest.length > most && cmd !== 'run') fail(`Too many words. See: agent-hub help`)
+    const most = { run: 3, review: 2, add: 1, service: 1 }[cmd] ?? 0
+    if (rest.length > most && cmd !== 'run' && cmd !== 'review') fail(`Too many words. See: agent-hub help`)
     if (cmd === 'open') await openHub(null, opt)
     else if (Object.hasOwn(WAYS, cmd)) await openHub(cmd, opt)
     else if (cmd === 'status') await status(opt)
     else if (cmd === 'run') await runTask(rest, opt)
+    else if (cmd === 'review') await runTask(rest, opt, true)
+    else if (cmd === 'usage') await usage(opt)
     else if (cmd === 'add') await add(rest[0], opt)
     else if (cmd === 'doctor') await doctor()
     else if (cmd === 'quit') await quit()

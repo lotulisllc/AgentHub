@@ -29,6 +29,8 @@ for (const k of Object.keys(env)) if (/^(CLAUDECODE$|CLAUDE_CODE_|AGENT_HUB_|XPC
 env.PATH = [...new Set([dirname(process.execPath), ...(env.PATH || env.Path || '').split(delimiter), ...(win ? [] : ['/usr/local/bin', '/opt/homebrew/bin', join(homedir(), '.local', 'bin')])])].filter(Boolean).join(delimiter)
 const [cmd, ...first] = task.command
 // Who is running is written down so that a later stop or reply can find them when this process is gone (tasks.mjs endOld).
+// What a review or a handover tells its agent is in a file of its own; other turns hold their prompt.
+let input; try { input = readFileSync(file(`input-${process.argv[3]}.txt`), 'utf8') } catch { input = run.turns.at(-1).prompt }
 const self = { pid: process.pid, start: (await processStarts([process.pid])).get(process.pid) || null }
 if (!mine()) await leave()
 save('who.json', { runner: self })
@@ -43,7 +45,7 @@ const note = (d, from) => {
   if (!log.write(d) && from) { from.pause(); log.once('drain', () => from.resume()) } // the agent waits while the disk is slow
   if (logged > MAX_LOG) log.write('\n[the log ends here: it is too large]\n')
 }
-note(`${JSON.stringify({ asked: run.turns.at(-1).prompt, at: Date.now() })}\n`)
+note(`${JSON.stringify({ asked: input, at: Date.now() })}\n`)
 let turn = { session: run.session, answer: '', now: null, step: null, ended: false, failed: null, refused: [] }, err = ''
 child.stdin.on('error', () => {})
 // The agent gets its instructions only once it is written down too. Until then it does nothing, and ends if this process does.
@@ -51,7 +53,7 @@ if (child.pid) processStarts([child.pid]).then((at) => {
   if (over) return
   if (!mine()) { kill('SIGKILL'); over = true; leave(); return }
   save('who.json', { runner: self, agent: { pid: child.pid, start: at.get(child.pid) || null } })
-  child.stdin.end(run.turns.at(-1).prompt)
+  child.stdin.end(input)
 }).catch((e) => { kill('SIGKILL'); end('failed', `The task could not be written down: ${e.message}`) })
 child.stderr.on('data', (d) => { note(d, child.stderr); err = (err + d).slice(-1500) })
 let parts = [], size = 0

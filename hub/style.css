@@ -44,3 +44,4 @@ fieldset{border:0;padding:0;margin:14px 0 0}legend{font-weight:600;padding:0;mar
 .track{height:4px;border-radius:2px;background:var(--line);overflow:hidden}.fill{height:100%;background:var(--dim);border-radius:2px}.fill.full{background:var(--bad)}
 .warn{color:var(--ask);font-size:13px;margin-top:6px}.do{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin:8px 0;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
 dialog input[type=text]{width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}.hub{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}
+.track.wide{height:8px;border-radius:4px;min-width:120px;margin-top:6px}.track.wide .fill{border-radius:4px}dialog h3{font-size:14px;margin:18px 0 4px}

@@ -14,7 +14,7 @@ export function newsWatcher() {
     if (last && now - last > 60000) hold = now + 60000 // this computer slept: agents need a moment to go on
     last = now; pass += 1
     const first = new Set()
-    for (const m of all) for (const s of [...AGENTS, 'git']) { const k = `${m.id}|${s}`; if (fresh(m, s) && !read.has(k)) { read.add(k); first.add(k) } }
+    for (const m of all) for (const s of [...AGENTS, 'git', 'usage']) { const k = `${m.id}|${s}`; if (fresh(m, s) && !read.has(k)) { read.add(k); first.add(k) } }
     const news = []
     for (const c of list) {
       if (!c.alert || c.off) continue

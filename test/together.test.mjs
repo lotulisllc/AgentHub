@@ -84,9 +84,9 @@ if(/^wait/.test(p)){say({type:'assistant',message:{content:[{type:'text',text:'b
 if(/^full/.test(p)){say({type:'result',is_error:true,result:'You have hit your usage limit'});return}
 say({type:'result',is_error:false,result:(/^Review the changes/.test(p)?'Verdict: changes needed\\n':'')+process.argv.includes('Read,Grep,Glob')+' '+p.length})})`
 function setup(t, more = {}) {
-  const home = temp(t), work = repo(join(home, 'work')), fake = join(home, 'fake.cjs'), run = [process.execPath, fake]; writeFileSync(fake, FAKE)
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-hub-'))), work = repo(join(home, 'work')), fake = join(home, 'fake.cjs'), run = [process.execPath, fake]; writeFileSync(fake, FAKE)
   const list = taskList(home, { agents: { Claude: run }, knows: (p) => p === work, ...more }), get = (id) => list.list().items.find((x) => x.id === id)
-  t.after(async () => { for (const x of list.list().items) if (x.state === 'working') { await list.stop({ id: x.id }).catch(() => {}); for (let i = 0; i < 160 && get(x.id).state === 'working'; i += 1) await wait(50) } await wait(100) })
+  t.after(async () => { for (const x of list.list().items) if (x.state === 'working') { await list.stop({ id: x.id }).catch(() => {}); for (let i = 0; i < 160 && get(x.id).state === 'working'; i += 1) await wait(50) } await wait(win ? 1000 : 100); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) }) // only when every agent has ended: Windows keeps the folder of a running program
   const until = async (id, f) => { for (let i = 0; i < 200; i += 1) { const x = get(id); if (x && f(x)) return x; await wait(50) } assert.fail(`never: ${JSON.stringify(get(id))}`) }
   const told = (id) => { const d = join(home, '.agent-hub', 'tasks', id), n = readdirSync(d).find((x) => x.startsWith('input-')); if (!win) assert.equal(statSync(join(d, n)).mode & 0o77, 0); return readFileSync(join(d, n), 'utf8') }
   const start = async (prompt) => { const id = randomUUID(); await list.start({ id, agent: 'Claude', cwd: work, mode: 'edit', prompt }); return id }

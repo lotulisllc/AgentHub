@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { NOTES, allNotes, notesFor, readNotes, saveNotes, tellChats, toldIn } from '../collector/notes.mjs'
@@ -131,9 +131,9 @@ test('the whole way for notes: found, started, saved and given to a task in a wo
   t.after(async () => { const gone = new Promise((r) => child.on('exit', r)); child.stdin.end(); await gone; await wait(win ? 1000 : 100) })
   child.stdout.on('data', (d) => { rest += d; const all = rest.split('\n'); rest = all.pop(); for (const l of all) { const m = checked(JSON.parse(l)); if (m?.type === 'data') last[m.source] = m; if (m?.type === 'reply') said.set(m.req, m.error) } })
   const until = async (f, what) => { for (let i = 0; i < 400; i += 1) { const x = f(); if (x) return x; await wait(50) } assert.fail(`never: ${what}`) }, ask = async (o) => { const req = randomUUID(); child.stdin.write(`${JSON.stringify({ req, ...o })}\n`); await until(() => said.has(req), 'an answer'); return said.get(req) }
-  const note = () => last.notes?.data?.items.find((x) => x.path === repo); assert.equal((await until(note, 'the project')).text, null); assert.equal(existsSync(join(repo, NOTES)), false)
-  assert.match(await ask({ do: 'notes', cwd: home, prompt: '', from: '' }), /not a project the hub knows/); assert.match(await ask({ do: 'notes', cwd: tree, prompt: '', from: '' }), /not a project the hub knows/); assert.equal(await ask({ do: 'notes', cwd: repo, prompt: '', from: '' }), null)
-  const mark = (await until(() => note()?.text && note(), 'the new notes')).mark; assert.equal(await ask({ do: 'notes', cwd: repo, prompt: 'Butter is off', from: mark }), null); assert.match(await ask({ do: 'notes', cwd: repo, prompt: 'x', from: mark }), /changed meanwhile/)
-  assert.equal(await ask({ do: 'tell', cwd: repo }), null); await until(() => note()?.told.length === 2, 'chats told'); const id = randomUUID(); assert.equal(await ask({ do: 'start', id, agent: 'Claude', cwd: tree, mode: 'edit', prompt: 'bake' }), null)
+  const note = () => last.notes?.data?.items.find((x) => resolve(x.path) === repo), first = await until(note, 'the project'), at = first.path, side = last.git.data.items[0].trees.find((x) => resolve(x.path) === tree).path; assert.equal(first.text, null) // git writes C:/ on Windows; the page sends back what it was given; assert.equal(existsSync(join(repo, NOTES)), false)
+  assert.match(await ask({ do: 'notes', cwd: home, prompt: '', from: '' }), /not a project the hub knows/); assert.match(await ask({ do: 'notes', cwd: side, prompt: '', from: '' }), /not a project the hub knows/); assert.equal(await ask({ do: 'notes', cwd: at, prompt: '', from: '' }), null)
+  const mark = (await until(() => note()?.text && note(), 'the new notes')).mark; assert.equal(await ask({ do: 'notes', cwd: at, prompt: 'Butter is off', from: mark }), null); assert.match(await ask({ do: 'notes', cwd: at, prompt: 'x', from: mark }), /changed meanwhile/)
+  assert.equal(await ask({ do: 'tell', cwd: at }), null); await until(() => note()?.told.length === 2, 'chats told'); const id = randomUUID(); assert.equal(await ask({ do: 'start', id, agent: 'Claude', cwd: side, mode: 'edit', prompt: 'bake' }), null)
   const x = await until(() => last.tasks?.data?.items.find((k) => k.id === id && k.state === 'done'), 'the task'); assert.match(x.turns[0].answer, /^told: bake\n[\s\S]*Butter is off/); assert.ok(x.turns[0].answer.includes(join(tree, NOTES)), 'it writes in its own folder'); assert.equal(x.notes, true)
 })

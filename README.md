@@ -12,6 +12,14 @@ It reads the session files that Claude Code, Codex and Mistral Vibe already writ
 - At least one of Claude Code, Codex or Mistral Vibe, used on that computer before
 - macOS or Linux. Windows has not been tried yet
 
+That is enough for one computer. To see your other computers too, do this on each of them first:
+
+1. Turn on remote login. On a Mac: System Settings, General, Sharing, Remote Login. On Linux: install and start the OpenSSH server
+2. Set up key login from the computer with the dashboard: `ssh-copy-id <name>@<computer>`, then `ssh <name>@<computer> true` should finish without a question
+3. Install Node 20 and git, and put this folder on it (`git clone`, as below)
+
+Then connect them from the page (see [Computers](#computers)). The computer with the dashboard does not need remote login itself.
+
 There is nothing to compile and nothing else to download, apart from the optional Mac window (see below).
 
 ## Install and run

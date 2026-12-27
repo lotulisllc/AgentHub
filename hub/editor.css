@@ -1,0 +1,6 @@
+/* Inside VS Code and Cursor the page takes the editor's own colours. */
+:root{--bg:var(--vscode-editor-background);--col:var(--vscode-sideBar-background,var(--bg));--card:var(--vscode-editorWidget-background,var(--bg));--ink:var(--vscode-foreground);--dim:var(--vscode-descriptionForeground,var(--ink));--line:var(--vscode-widget-border,var(--vscode-editorWidget-border,var(--vscode-contrastBorder,#8885)))}
+html{scrollbar-color:auto}body{padding:0;font:13px/1.45 var(--vscode-font-family,system-ui)}
+body.vscode-dark,body.vscode-high-contrast{color-scheme:dark;--go:#62c794;--ask:#f0a850;--bad:#ff8a80;--on:#e8ecea;--onink:#121514}
+body.vscode-light,body.vscode-high-contrast-light{color-scheme:light;--go:#1f7a4d;--ask:#a85b00;--bad:#b3261e;--on:#1b211e;--onink:#fff}
+.go-btn,#new{color:var(--onink)}

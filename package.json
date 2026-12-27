@@ -1,0 +1,17 @@
+{
+  "name": "agent-hub",
+  "version": "0.5.1",
+  "private": true,
+  "type": "module",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "bin": {
+    "agent-hub": "bin/agent-hub.mjs"
+  },
+  "scripts": {
+    "start": "node hub/server.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

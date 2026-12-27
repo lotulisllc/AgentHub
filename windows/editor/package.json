@@ -1,0 +1,17 @@
+{
+  "name": "agent-hub",
+  "displayName": "Agent Hub",
+  "description": "See and run your coding agents on all your computers",
+  "version": "0.0.0",
+  "publisher": "agent-hub",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "engines": { "vscode": "^1.85.0" },
+  "extensionKind": ["ui"],
+  "categories": ["Other"],
+  "icon": "icon.png",
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished", "onUri", "onWebviewPanel:agentHub"],
+  "contributes": {
+    "commands": [{ "command": "agentHub.open", "title": "Open", "category": "Agent Hub", "icon": "$(project)" }]
+  }
+}

@@ -1,0 +1,6 @@
+node_modules/
+machines.json
+collector.json
+local/
+*.log
+.DS_Store

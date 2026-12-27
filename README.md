@@ -1,0 +1,189 @@
+# Agent Hub
+
+One live page showing what your coding agents are doing on all your computers, and the git work they have left uncommitted, unpushed or unmerged. If you allow it, you can start new Claude, Codex and Mistral tasks from it too.
+
+It reads the session files that Claude Code, Codex and Mistral Vibe already write, so chats open in VS Code appear without any setup in VS Code.
+
+![The board with sample data: what needs you, what is queued, working and done, on two computers](docs/board.png)
+
+## What you need
+
+- Node 20 or later (`node --version`; from [nodejs.org](https://nodejs.org) or `brew install node`) and git
+- At least one of Claude Code, Codex or Mistral Vibe, used on that computer before
+- macOS or Linux. Windows has not been tried yet
+
+There is nothing to compile and nothing else to download, apart from the optional Mac window (see below).
+
+## Install and run
+
+Do this in a terminal on the computer where you want to see the dashboard. Put the folder somewhere it can stay: the command, the Mac app and the editor extension all use it from there. The address is under the green Code button on GitHub.
+
+```
+git clone <address> agent-hub
+cd agent-hub
+npm link
+agent-hub
+```
+
+1. `npm link` gives you the `agent-hub` command in every folder. If it says "permission denied", use `sudo npm link`, or skip it and write `node bin/agent-hub.mjs` in place of `agent-hub`.
+2. `agent-hub` starts the hub in the background and asks where you want to see it: its own window, VS Code, Cursor or Chrome.
+3. The board fills by itself. Sessions appear within seconds. Git work can take a minute or more (see [Reading](#reading)).
+4. `agent-hub doctor` says what does not work on your computers and how to put it right.
+
+You can close the terminal: the hub goes on until `agent-hub quit` or a restart of the computer. To start it at every login on a Mac: `agent-hub service install`. The page is also at http://localhost:4780, on that computer only.
+
+Next steps, both optional: [start agents from the page](#starting-tasks) and [add your other computers](#more-computers).
+
+To look at it first with sample data: `AGENT_HUB_CONFIG=examples/demo.json npm start`, then open http://localhost:4781. Ctrl+C ends it.
+
+## Four ways to see it
+
+| Command | Where it opens |
+|---|---|
+| `agent-hub app` | In a window of its own. On a Mac this is a small app, built on your Mac the first time (needs Apple's command line tools: `xcode-select --install`) and put in `~/Applications`. On Windows and Linux it is an Edge or Chrome window without tabs |
+| `agent-hub vscode` | In a tab of VS Code. Installs a small extension, which also adds an "Agent Hub" button to the bar at the bottom |
+| `agent-hub cursor` | The same in Cursor |
+| `agent-hub chrome` | In Chrome, or your own browser when Chrome is not there |
+
+Plain `agent-hub` uses the way you chose last. All four show the same hub, at the same time if you like; closing one stops nothing. VS Code and Cursor ask whether Agent Hub may open the link; tick "Do not ask me again" to be asked only once.
+
+## Update and remove
+
+To update: `git pull` in the folder, `agent-hub quit`, then the command for your way (such as `agent-hub app`), which also renews the app or the extension. If the hub starts at login, run `agent-hub service install` in place of `agent-hub quit`. Do the same `git pull` on your other computers.
+
+To remove it:
+
+1. `agent-hub service remove` if it starts at login, then `agent-hub quit`
+2. Move `~/Applications/Agent Hub.app` to the Trash, and uninstall "Agent Hub" on the Extensions page of VS Code or Cursor
+3. `npm rm -g agent-hub`, then delete the folder
+4. Delete `~/.agent-hub`. It holds the tasks you started and their answers, so look first whether you want to keep any
+
+## What it is made of
+
+Plain JavaScript on Node, without a framework or packages. Three parts:
+
+| Part | Where it runs | What it does |
+|---|---|---|
+| Hub (`hub/`) | The computer with the dashboard | Gathers the readings and serves the page, on that computer only |
+| Collector (`collector/`) | Every computer | Reads sessions, git work and documents there, and starts tasks if you allow it. The hub starts it, over SSH for other computers |
+| Windows (`windows/`) | The computer with the dashboard | The VS Code and Cursor extension, and the Mac app: a small Swift window around the same page |
+
+## The command
+
+| Command | What it does |
+|---|---|
+| `agent-hub` | Opens the dashboard the way you chose last, and starts the hub if it is not running |
+| `agent-hub status` | Every computer, what needs you and what is running (`--json` for scripts) |
+| `agent-hub run claude "explain this project"` | Starts a task in this folder. It may only read, unless you add `--edit` |
+| `agent-hub run laptop codex "fix the tests" --in my-app --edit` | The same on another computer, in a project there |
+| `agent-hub add <ssh host>` | Checks another computer and adds it |
+| `agent-hub doctor` | Says what does not work and how to put it right: Node, git, sign-ins, connections |
+| `agent-hub quit` | Stops the hub. Running tasks go on |
+| `agent-hub service install` | Starts the hub at login (macOS); `remove` undoes it |
+
+`--wait` prints the answer when it is there, and `-` takes the task from another command: `git diff | agent-hub run claude - --wait`.
+
+## What it shows
+
+A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has Agents, Insights, Code base, Apps (your projects) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
+
+| Cards | Source |
+|---|---|
+| Needs you | Sessions that asked a question, agents that may be stuck, agents in each other's way, blocked orders, computers offline |
+| Sessions | Claude Code (`~/.claude/sessions`), Codex (`~/.codex/sessions`) and Mistral Vibe (`~/.vibe/logs/session`), the last two for 24 hours |
+| Branches | Uncommitted files, unpushed commits, and branches not merged into the default branch |
+| Orders, Lane issues | Your own plug-in, if you add one |
+
+Other VS Code agents (Copilot, Gemini, Cline, Roo, Continue, Kilo, Amp) are only listed as installed. "Needs you" is a good guess from the transcript, not a signal from the agent: a permission prompt may still show as working.
+
+### Reading
+
+While something is read for the first time after the hub started, its column says what and on which computer. All of it is read from files on that computer, never from GitHub or another service.
+
+| What | Read from | How often |
+|---|---|---|
+| Sessions | The agents' own session files, above | Every few seconds |
+| Git work | Every git repository and worktree in your project folders. Each one gets a `git status`, one after the other so the computer stays quick. The first round takes a minute or more when you have many or large projects | A project an agent is working in: about every half minute. The others: every 10 to 30 minutes |
+| Docs | The newest Markdown files in the same project folders | About every minute |
+
+The project folders are `~/Documents`, `~/Projects`, `~/Developer`, `~/code` and `~/src`, two levels down. Choose others with `roots` in `collector.json`.
+
+## Stuck agents and collisions
+
+| Card | When |
+|---|---|
+| quiet | A working agent has said nothing for 15 minutes (`quietMinutes`). It may wait for a permission in its own window, run something long, or be stuck |
+| looping | It took the very same step 5 times in a row |
+| out of usage, failed | Its last answer was an error from its service |
+| stalled | A Codex turn that wrote nothing for 10 minutes, or a task whose runner is gone |
+| same folder | Two or more agents that may change files are working in one checkout. Each git worktree counts as its own |
+
+These are signs, not proof: nothing is stopped for you. Agents known to be reading only do not count as a collision. While git work could not be read lately, which its own card says, a collision may be missed or be out of date. A chat in VS Code does count, because it may change files. New task and `agent-hub run --edit` warn before they start a second one.
+
+You are told about them once with a notification on the hub's computer (macOS, and Linux with `notify-send`), also when the page is closed. Tasks started from the hub also tell you when they need an answer. Set `"alerts": false` in `machines.json` to turn that off. To reach your phone, set `alertCommand` to a command of your own; it gets a title and a text as its last two arguments. The text names the task and its computer, never what the agent said.
+
+## Starting tasks
+
+Off until you set `"allowStart": true` in `collector.json` on a computer. Each computer decides for itself; restart the hub afterwards.
+
+**New task** then starts Claude Code, Codex or Mistral Vibe in a folder the hub already shows. You can stop it, and reply to it when its turn ends. Chats you opened yourself in VS Code can be seen, not answered.
+
+| Choice | Claude | Codex | Mistral |
+|---|---|---|---|
+| Only read (the default) | Can only read and search files; your MCP servers are off | Read-only sandbox | Can only read files and list folders. Commands are refused, so it cannot search the way the others do |
+| Change files | Changes files without asking. Anything else is refused unless your Claude settings allow it | Changes files and runs commands without asking. Its sandbox lets it write in that folder and the system's temporary folders, without network access | Changes files in that folder. Commands and other folders are refused unless your Vibe settings allow them |
+
+- Mistral's VS Code extension has no command of its own. Its sessions show without it; to start tasks, install [Vibe's command line](https://github.com/mistralai/mistral-vibe). It uses the same sign-in.
+- On a Mac reached over SSH, tasks run in the desktop session of the person logged in there, because sign-ins are kept in a keychain that SSH cannot open. With nobody logged in, they are started over SSH and an agent may say it is not signed in.
+- The agents use your own sign-in and count towards your plan. Your hooks and settings for that folder apply.
+- At most 3 tasks run at once on a computer (`maxTasks`).
+- A task goes on when the hub or the connection stops. A restart of its computer ends it; its card then says "stalled", and a reply continues it.
+- What you asked, the answers and the agent's output (up to 100 MB a turn) are kept in `~/.agent-hub/tasks`, readable only by you, until you delete them. The page shows a task's last 6 turns.
+- The page has no login. With this on, **any program or user on the hub's computer can start agents as you**. Leave it off on a shared computer.
+
+## More computers
+
+Put this folder on each computer, then run `agent-hub add <ssh host>` on the one that shows the page. The hub connects out over SSH, so key login must already work: `ssh <host> true` should finish without a question.
+
+By hand: copy `machines.example.json` to `machines.json` and add the others. `command` needs the full path to Node, because SSH does not load your shell profile.
+
+## Settings
+
+`collector.json`, on each computer (see `collector.example.json`):
+
+- `allowStart`, `maxTasks`: see Starting tasks
+- `agents`: where an agent's command is, if it is not found by itself: `{ "Codex": "/path/to/codex" }`
+- `roots`: folders to scan for git repositories, up to two levels down
+- `work`: a command that prints your orders, lanes and blockers as JSON (see `examples/work-plugin.mjs`), run every 3 minutes. Computers whose plug-in gives the same `queue` name share one list
+
+`machines.json`, on the hub: `port`, `machines` (`type` is `local`, `ssh`, or `command` with a list that starts a collector some other way), `quietMinutes`, `alerts` and `alertCommand` (see Stuck agents), and `runUrl`, the address behind the "Run an agent" link. For full terminals and more kinds of agent, [Codeman](https://github.com/Ark0N/Codeman) can sit beside the hub.
+
+## What to trust
+
+- A dashed card marked "last known, not live" comes from an old reading: that computer is offline, that reader stopped answering, or the hub did.
+- Anything that could not be read becomes a card under "Needs you". An empty column means it was read and nothing was found.
+- Nothing is fetched. "Not merged", "unpushed" and "local only" compare with the last fetch on that computer, so a branch merged on the server since then still shows.
+- `git status` is heavy on large repositories, so a checkout nobody is working in is read every 10 minutes, or up to 30 when the computer is busy. Its card says when it was checked. Changes inside submodules are not counted for the parent repository.
+- The session files are not a documented interface of either tool, so an update may change them. How they record a used-up plan has not been checked against a real case.
+
+## Privacy and safety
+
+- The page answers only on the computer running the hub. It has no login, so do not expose the port. Other programs and users on that computer can read it.
+- The page shows the last message of each session. That text travels only over your own SSH connections.
+- The collectors only read, apart from the tasks you start, and do not open key or login files. Git runs with optional locks, hooks, file monitors, network access and a repository's own filter commands turned off (Git LFS stays on, unless the repository adds commands to it).
+- `machines.json` and `collector.json` name commands that run as you. Your work plug-in is your own code: Agent Hub cannot limit what it does.
+
+## Adding an agent
+
+1. `collector/agents/<name>.mjs`: its command, the arguments for "only read" and "change files", and what its output says. Add it to `index.mjs` there. This lets the hub start it.
+2. `collector/sources/<name>.mjs`: reads its sessions. Add it to the jobs in `collect.mjs`, to `hub/check.mjs`, and to `CHATS` and `NAMES` in `hub/cards.mjs`. This puts its own chats on the board.
+
+Test what "only read" really stops, by asking the agent to write in every way it can.
+
+## Tests
+
+`npm test`. The hub has been used on macOS. The tests pass on macOS and Linux; Windows has not been tried yet, nor has the extension been tried in Cursor itself. `.github/workflows/test.yml` runs them on Linux and Windows.
+
+## Licence
+
+Copyright 2026 Lotulis LLC. Anyone may use, install, change and share Agent Hub for any noncommercial purpose, under the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use is not allowed. When you share it, include the LICENSE file.

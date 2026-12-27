@@ -1,0 +1,11 @@
+{
+  "roots": [
+    "~/Documents",
+    "~/Projects"
+  ],
+  "work": [
+    "node",
+    "examples/work-plugin.mjs"
+  ],
+  "allowStart": false
+}

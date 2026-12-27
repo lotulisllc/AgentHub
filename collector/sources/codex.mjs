@@ -1,7 +1,7 @@
 // Codex (VS Code extension, CLI and exec) writes one rollout file per session under ~/.codex/sessions/Y/M/D.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { firstLine, linesFrom, outOfUsage, parse, plain, stepAfter } from '../util.mjs'
+import { codexDir, firstLine, linesFrom, outOfUsage, parse, plain, stepAfter } from '../util.mjs'
 
 const DAY = 86400000
 const STALE = 10 * 60000 // a turn that has written nothing for this long is not called working
@@ -30,7 +30,7 @@ export function readTurn(path, size) {
   }
 }
 export function codexReader(home) {
-  const root = join(home, '.codex'), sessions = join(root, 'sessions'), files = new Map()
+  const root = codexDir(home), sessions = join(root, 'sessions'), files = new Map()
   let names = new Map(), namesKey = '', walked = 0
   const list = (d) => { try { return readdirSync(d, { withFileTypes: true }) } catch (e) { if (e.code === 'ENOENT') return []; throw e } }
 

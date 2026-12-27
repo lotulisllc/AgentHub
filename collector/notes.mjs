@@ -3,7 +3,9 @@
 import { constants, fstatSync, ftruncateSync, readSync, realpathSync, writeSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { lstat, open, realpath } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { alone } from './util.mjs'
 
 export const NOTES = 'AGENT-NOTES.md'
 const MAX = 20000 // characters that are passed on and can be edited on the page
@@ -44,8 +46,8 @@ export async function readNotes(dir, name = NOTES) {
   try { return said(f, name) } finally { await f.close() }
 }
 let last = Promise.resolve()
-/** One change at a time, so that two cannot both start from the same text. */
-const inTurn = (f) => (...x) => { const mine = last.then(() => f(...x)); last = mine.catch(() => {}); return mine }
+/** One change at a time, here and in the other programs on this computer that add notes, so that two cannot both start from the same text. */
+const inTurn = (f) => (...x) => { const mine = last.then(() => alone(join(homedir(), '.agent-hub', 'notes.lock'), 'Notes are being changed on this computer', () => f(...x))); last = mine.catch(() => {}); return mine }
 /** Writes a file in place. `was`: the mark of what is replaced, or '' for a file that must not be there yet. */
 async function write(dir, name, text, was) {
   const other = () => new Error(`${name} has changed meanwhile. Look at it again before you save`)
@@ -63,6 +65,23 @@ export const saveNotes = inTurn(async (dir, text, was) => {
   if (typeof text !== 'string' || text.length > MAX) throw new Error('These notes are too long')
   if ((await readNotes(dir))?.long) throw new Error('These notes are too long to be changed here. Open the file itself')
   await write(dir, NOTES, was ? text.replace(/\n*$/, '\n') : FIRST, was || '')
+})
+const HEADS = { decision: '## Decisions', rule: '## Rules', problem: '## Known problems', left: '## What is left' }
+/** Adds one dated line under the heading it belongs to, or at the end. Gives the line. */
+export const addNote = inTurn(async (dir, text, about, by) => {
+  if (typeof text !== 'string' || !text.trim()) throw new Error('Write the note')
+  if (!Object.hasOwn(HEADS, String(about))) throw new Error('Say what kind of note it is: decision, rule, problem or left')
+  const words = text.replace(/\s+/g, ' ').trim(); if (words.length > 500) throw new Error('A note is one short line, 500 characters at most')
+  const d = new Date(), line = `- ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}: ${words} (${by})`
+  for (let n = 0; ; n += 1) {
+    const now = await readNotes(dir); if (!now) throw new Error('This project has no notes here yet. The person can start them on the Agent Hub page under Notes')
+    if (now.all.length + line.length + 2 > MAX) throw new Error('The notes are full. Ask the person to shorten them')
+    const nl = now.all.includes('\r\n') ? '\r\n' : '\n', lines = now.all.replace(/\s*$/, '').split(/\r?\n/), head = lines.findIndex((l) => l.trim() === HEADS[about])
+    let at = lines.length
+    if (head >= 0) { at = lines.findIndex((l, i) => i > head && /^#{1,2} /.test(l)); if (at < 0) at = lines.length; while (at > head + 1 && !lines[at - 1].trim()) at -= 1 }
+    lines.splice(at, 0, ...(head >= 0 && at === head + 1 ? ['', line] : [line]))
+    try { await write(dir, NOTES, `${lines.join(nl)}${nl}`, now.mark); return line } catch (e) { if (n >= 3 || !/changed meanwhile/.test(e.message)) throw e }
+  }
 })
 const CHATS = ['CLAUDE.md', 'AGENTS.md']
 /** Whether one of them is only another name for the other, as some projects have it. */

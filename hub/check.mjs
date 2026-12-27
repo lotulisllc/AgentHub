@@ -19,6 +19,7 @@ const DATA = {
   health: shape({ system: text, hub: text, node: text, up: time, cores: num, cpu: maybe(num), memory: maybe(shape({ total: num, used: num })), disk: maybe(shape({ total: num, free: num })), battery: maybe(num) }),
   usage: shape({ problems, items: listOf(shape({ agent: text, at: maybe(num), limits: listOf(shape({ at: maybe(num), name: text, only: maybe(text), used: num, resets: maybe(num) })), tokens: maybe(shape({ in: num, cached: num, out: num, sessions: num, whole: flag })) })) }),
   notes: shape({ problems, items: listOf(shape({ project: text, path: text, text: maybe(text), at: maybe(num), mark: maybe(text), long: flag, told: listOf(text) })) }),
+  team: shape({ problems, items: listOf(shape({ project: text, path: text, may: maybe(text) })), links: listOf(shape({ agent: text, state: text })) }),
   claude: sessions, codex: sessions, mistral: sessions, git: shape({ items: listOf(repo), problems }),
   work: maybe(shape({ queue: maybe(text), problems,
     orders: maybe(listOf(shape({ id: text, status: text, lane: maybe(text), title: maybe(text) }))),

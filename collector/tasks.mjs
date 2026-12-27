@@ -1,7 +1,7 @@
 // Tasks started from the hub. Each has a folder, <home>/.agent-hub/tasks/<id>, that only this user can read:
 // task.json what was asked for, run.json how it stands, log.jsonl the agent's whole output. A review and a handover are
 // tasks too. What an agent is told beyond the person's own words is long, so it has a file of its own, input-<turn>.txt.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
@@ -11,7 +11,7 @@ import { handoffBrief, leftOut, reviewBrief, reviewTitle, verdictOf } from './br
 import { changesOf, standOf } from './changes.mjs'
 import { inDesktop, overSsh } from './desktop.mjs'
 import { asksPerson, cardText } from './turns.mjs'
-import { outOfUsage, parse, processStarts, short } from './util.mjs'
+import { alone as locked, outOfUsage, parse, processStarts, short } from './util.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, DAY = 86400000, TURNS = 20, SILENT = 60000, win = process.platform === 'win32'
 const folder = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p
@@ -33,26 +33,13 @@ export function findAgents(home, own = {}) {
   }
   return out
 }
+const PER_HOUR = 12 // pieces of work that chats may hand out on one computer, so that agents cannot keep each other going without end
 export function taskList(home, { agents = {}, knows = () => false, checkout = (p) => p, limit = 3, chat = () => null, notes = async () => '' } = {}) {
   const root = join(home, '.agent-hub', 'tasks'), cache = new Map()
   const save = (p, o) => { writeFileSync(`${p}.new`, JSON.stringify(o), { mode: 0o600 }); renameSync(`${p}.new`, p) }
   const text = (v) => { if (typeof v !== 'string' || !v.trim()) throw new Error('Write what should be done first'); if (v.length > 50000) throw new Error('That text is too long'); return v }
-  /**
-   * Runs `f` while no other hub's collector on this computer changes tasks. A lock is never taken from another: breaking
-   * one safely cannot be done with files alone, and one is left behind only by a crash or a power cut within these moments.
-   */
-  async function alone(f) {
-    mkdirSync(root, { recursive: true, mode: 0o700 })
-    const lock = join(root, 'lock')
-    for (const until = Date.now() + 10000; ;) {
-      try { mkdirSync(lock); break } catch (e) { if (e.code !== 'EEXIST' && e.code !== 'EPERM') throw e }
-      if (Date.now() > until) throw new Error(`Another hub is changing tasks on this computer. Try again. If this stays, delete ${lock}`)
-      await new Promise((r) => setTimeout(r, 50))
-    }
-    const free = () => rmSync(lock, { recursive: true, force: true })
-    process.once('exit', free) // the collector may be told to end meanwhile
-    try { return await f() } finally { process.removeListener('exit', free); free() }
-  }
+  /** Runs `f` while no other hub's collector and no chat on this computer changes tasks. */
+  const alone = (f) => locked(join(root, 'lock'), 'Another hub is changing tasks on this computer', f)
   /** Ends what a task whose runner went silent may have left running. Only processes proved to be its own are touched. */
   async function endOld(dir) {
     let who; try { who = parse(readFileSync(join(dir, 'who.json'), 'utf8')) } catch (e) { if (e.code === 'ENOENT') return; throw e }
@@ -60,11 +47,11 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     for (const p of [who?.runner, who?.agent]) {
       if (!Number.isInteger(p?.pid) || p.pid < 2) continue
       if (alive(p.pid)) {
-        const start = (await processStarts([p.pid])).get(p.pid)
+        const start = (await processStarts([p.pid], true)).get(p.pid)
         if (!start || !p.start) throw new Error(`Its agent may still be running as process ${p.pid}, which cannot be checked here. End it first`)
         if (Math.abs(start - p.start) > 2000) continue // another program has this number now
       }
-      if (!win) try { process.kill(-p.pid, 'SIGKILL') } catch { /* the group is gone */ }
+      if (win) spawnSync('taskkill', ['/pid', String(p.pid), '/t', '/f'], { windowsHide: true }); else try { process.kill(-p.pid, 'SIGKILL') } catch { /* the group is gone */ }
       for (let i = 0; i < 40 && alive(p.pid); i += 1) await new Promise((r) => setTimeout(r, 50))
       if (alive(p.pid)) throw new Error(`Its old process ${p.pid} could not be ended`)
     }
@@ -92,7 +79,7 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     if (state === 'working') { let b = 0; try { b = statSync(join(dir, 'beat')).mtimeMs } catch { /* none */ } if (now - b > SILENT) { state = 'stalled'; error = 'Its runner stopped, for one when the computer restarted. A reply continues it.' } }
     if (state === 'failed' && outOfUsage(error)) state = 'out of usage'
     const verdict = task.from?.kind === 'review' && state === 'done' ? verdictOf(last.answer) : null
-    if (state === 'done' && !verdict && (run.refused?.length || asksPerson(last.answer))) state = 'needs you'
+    if (state === 'done' && !verdict && task.from?.kind !== 'asked' && (run.refused?.length || asksPerson(last.answer))) state = 'needs you'
     return { id, agent: task.agent, cwd: task.cwd, mode: task.mode, title: task.title, session: run.session || null, state, error: error || null, now: state === 'working' ? run.now || null : null,
       from: task.from || null, verdict, notes: task.notes === true, started: task.createdAt, refused: run.refused || [], last: cardText(last.answer), repeats: state === 'working' ? run.repeats || 0 : 0, turns: run.turns.slice(-6).map((t) => ({ prompt: short(t.prompt, 2000), answer: t.answer || '' })), at: run.endedAt || Math.max(st.mtimeMs, heard(dir)) }
   }
@@ -106,18 +93,41 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     for (const id of cache.keys()) if (!names.includes(id)) cache.delete(id)
     return { items: items.sort((a, b) => b.at - a.at), problems }
   }
-  const room = () => { if (list().items.filter((t) => t.state === 'working').length >= limit) throw new Error(`${limit} tasks are already running on this computer. Wait for one or stop one`) }
+  /** Every task that is still kept, however old: the board leaves out what ended a day ago. */
+  const kept = () => { let names; try { names = readdirSync(root).filter((n) => ID.test(n)) } catch (e) { if (e.code === 'ENOENT') return []; throw e } return names.flatMap((id) => { try { return [read(id, Date.now(), true)] } catch { return [] } }) }
+  /** Refuses one task too many. An agent whose runner is gone still counts while it runs, unless it is the one to be ended now. */
+  async function room(id) {
+    let n = 0; for (const t of kept()) if (t.state === 'working' || (t.state === 'stalled' && t.id !== id && await lives(join(root, t.id)))) n += 1
+    if (n >= limit) throw new Error(`${limit} tasks are already running on this computer. Wait for one or stop one`)
+  }
   const known = (id) => { if (!ID.test(id || '') || !existsSync(join(root, id, 'task.json'))) throw new Error('That task is not on this computer'); return read(id, Date.now(), true) }
   /** Whether anything of a task may still run. When its processes cannot be told from others, it may. */
   async function lives(dir) {
     let who; try { who = parse(readFileSync(join(dir, 'who.json'), 'utf8')) } catch (e) { return e.code !== 'ENOENT' }
-    const own = [who?.runner, who?.agent].filter((p) => Number.isInteger(p?.pid) && p.pid > 1), starts = await processStarts(own.map((p) => p.pid))
+    const own = [who?.runner, who?.agent].filter((p) => Number.isInteger(p?.pid) && p.pid > 1), starts = await processStarts(own.filter((p) => { try { process.kill(p.pid, 0); return true } catch (e) { return e.code === 'EPERM' } }).map((p) => p.pid), true)
     return own.some((p) => { try { process.kill(p.pid, 0) } catch (e) { if (e.code !== 'EPERM') return false } const at = starts.get(p.pid); return !at || !p.start || Math.abs(at - p.start) <= 2000 })
+  }
+  /** Ends a task. The runner does it, unless that is gone: then what it left running is ended here. */
+  async function end(id) {
+    const { state } = known(id), dir = join(root, id)
+    if (state !== 'working' && state !== 'stalled') throw new Error('It is not working now')
+    let runner; try { runner = parse(readFileSync(join(dir, 'who.json'), 'utf8'))?.runner?.pid } catch { /* it has only just begun */ }
+    const gone = () => { try { process.kill(runner, 0); return false } catch (e) { return e.code === 'ESRCH' } }
+    const now = () => parse(readFileSync(join(dir, 'run.json'), 'utf8')), begun = Number.isInteger(runner) && runner > 1
+    if (state === 'working' && begun) {
+      writeFileSync(join(dir, 'stop'), '', { mode: 0o600 })
+      for (let i = 0; i < 60 && !gone(); i += 1) { if (now()?.state !== 'working') { cache.delete(id); return } await new Promise((r) => setTimeout(r, 50)) }
+      if (!gone()) return // it is at it: an agent gets five seconds to end by itself
+    }
+    await endOld(dir)
+    // A runner that has not said who it is may still be on its way. It finds that the turn is another one, and leaves.
+    const last = now(); if (last?.state === 'working') save(join(dir, 'run.json'), { ...last, state: 'stopped', ...(begun ? {} : { turn: randomUUID() }), endedAt: Date.now() }) // it may have written its end just before it went
+    cache.delete(id)
   }
   /** Refuses a second task that may change files in one checkout. Looked at here as well as on the page, one at a time: two that began together did not see each other on the board. */
   async function alonein({ id, mode, cwd, anyway }) {
     if (mode !== 'edit' || anyway === 'yes') return
-    const there = list().items.filter((t) => t.id !== id && t.mode === 'edit' && checkout(t.cwd) === checkout(cwd))
+    const there = kept().filter((t) => t.id !== id && t.mode === 'edit' && checkout(t.cwd) === checkout(cwd))
     for (const t of there) if (t.state === 'stalled' && await lives(join(root, t.id))) throw new Error(`"${t.title}" lost its runner, but its agent may still be changing files in that folder. Stop it first`)
     const other = there.find((t) => t.state === 'working')
     if (other) throw new Error(`"${other.title}" is changing files in that folder now. Look at the board, then start again if you still want to`)
@@ -139,7 +149,7 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     text(prompt); may({ id, agent, cwd })
     if (mode !== 'read' && mode !== 'edit') throw new Error('Choose what the agent may do')
     await alonein({ id, mode, cwd, anyway })
-    room()
+    await room(id)
     const kept = await notes(cwd, mode === 'edit') // the project's notes, for an agent that knows nothing of it yet
     mkdirSync(root, { recursive: true, mode: 0o700 })
     const dir = join(root, id)
@@ -149,6 +159,31 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     save(join(dir, 'task.json'), { id, agent, cwd, mode, title: title || short(prompt, 80), from: from || null, ask, before, notes: !!kept, command: agents[agent], createdAt: Date.now() })
     save(join(dir, 'run.json'), { state: 'working', turn, session: AGENTS[agent].takesId ? id : null, turns: [{ prompt }], startedAt: Date.now() })
     await launch(dir, turn)
+  }
+  /** Starts the next turn of a task that stands still. Only inside `alone`. */
+  async function goOn({ id, prompt, input, anyway }) {
+    text(prompt)
+    const t = known(id), dir = join(root, id)
+    if (t.state === 'working') throw new Error('It is still working. Stop it first, or wait')
+    if (!t.session) throw new Error('This task ended before it began, so it cannot go on. Start a new one')
+    await room(id)
+    const { run, task } = cache.get(id)
+    await alonein({ id, mode: task.mode, cwd: task.cwd, anyway }) // the one that took its work over, for one
+    if (t.state === 'stalled') await endOld(dir)
+    if (Object.hasOwn(agents, task.agent)) save(join(dir, 'task.json'), { ...task, command: agents[task.agent] }) // the extension may have been updated since
+    rmSync(join(dir, 'stop'), { force: true })
+    const turn = randomUUID()
+    if (input) writeFileSync(join(dir, `input-${turn}.txt`), input, { mode: 0o600 })
+    save(join(dir, 'run.json'), { state: 'working', turn, session: run.session, resume: true, turns: [...run.turns, { prompt }].slice(-TURNS), startedAt: Date.now() })
+    cache.delete(id); await launch(dir, turn)
+  }
+  /** Notes that work is handed out, or refuses it when there was much of it lately. Only inside `alone`. */
+  function counted(now = Date.now()) {
+    const f = join(root, 'handed-out.json'); let at = []
+    try { at = JSON.parse(readFileSync(f, 'utf8')) } catch (e) { if (e.code !== 'ENOENT') throw new Error(`${f} could not be read, so nothing is handed out. Delete it to begin again`) }
+    at = (Array.isArray(at) ? at : []).filter((t) => t > now - 3600000 && t <= now)
+    if (at.length >= PER_HOUR) throw new Error(`Chats have handed out ${at.length} pieces of work in the last hour, which is the most this computer allows. Ask the person how to go on`)
+    return () => save(f, [...at, now])
   }
   const shots = new Map(), taken = new Set() // several reviewers asked together all get the very same changes: group -> { got, ready }; and every group there was
   function captured(cwd, scope, group) {
@@ -190,32 +225,36 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
           const now = known(from), dir = join(root, from)
           if (now.state === 'working') throw new Error('It has begun to work again. Stop it first, or wait')
           Object.assign(was, now, { asked: story(cache.get(from)), last: cache.get(from).run.turns.at(-1).answer })
-          if (now.state === 'stalled') { room(); await endOld(dir); save(join(dir, 'run.json'), { ...cache.get(from).run, state: 'stopped', endedAt: Date.now() }); cache.delete(from) }
+          if (now.state === 'stalled') { await room(from); await endOld(dir); save(join(dir, 'run.json'), { ...cache.get(from).run, state: 'stopped', endedAt: Date.now() }); cache.delete(from) }
         }
         const { asked, last } = was, input = handoffBrief(was, stand, prompt)
         await begin({ id, agent, cwd: was.cwd, mode, prompt: `${prompt.trim()}\n\n(It also got what you asked ${was.agent} in "${was.title}", its last answer, and how the project stands.)`, input, title: short(was.title.replace(/^Review of /, 'Fixes after the review of '), 80), from: { kind: 'handoff', source, id: from, agent: was.agent, title: was.title, group: null }, ask: prompt.trim(), before: [...asked, ...(last ? [`[${was.agent} answered:]\n${last}`] : [])].map((x) => x.slice(0, 8000)), anyway })
       })
     },
-    reply: ({ id, prompt, anyway }) => alone(async () => {
-      text(prompt)
-      const t = known(id), dir = join(root, id)
-      if (t.state === 'working') throw new Error('It is still working. Stop it first, or wait')
-      if (!t.session) throw new Error('This task ended before it began, so it cannot go on. Start a new one')
-      room()
-      const { run, task } = cache.get(id)
-      await alonein({ id, mode: task.mode, cwd: task.cwd, anyway }) // the one that took its work over, for one
-      if (t.state === 'stalled') await endOld(dir)
-      if (Object.hasOwn(agents, task.agent)) save(join(dir, 'task.json'), { ...task, command: agents[task.agent] }) // the extension may have been updated since
-      rmSync(join(dir, 'stop'), { force: true })
-      const turn = randomUUID()
-      save(join(dir, 'run.json'), { state: 'working', turn, session: run.session, resume: true, turns: [...run.turns, { prompt }].slice(-TURNS), startedAt: Date.now() })
-      cache.delete(id); await launch(dir, turn)
+    reply: ({ id, prompt, anyway }) => alone(() => goOn({ id, prompt, anyway })),
+    find: (id) => { try { return known(id) } catch { return null } },
+    /**
+     * Work that a chat hands out. by: { source, agent, id } of that chat. `allowed` gives what the project allows, asked
+     * here, where nothing else can change it meanwhile. Work that the hub started hands out none: agents could go on for ever.
+     */
+    ask: ({ id, again, agent, cwd, mode, prompt, input, by, allowed }) => alone(async () => {
+      if (!by.id) throw new Error(`${by.agent} does not say which chat this comes from, so it cannot hand out work`)
+      if (existsSync(join(root, by.id)) || kept().some((t) => t.session === by.id)) throw new Error('This work was itself started from Agent Hub, so it cannot hand out more. Do it yourself, or say in your answer what is left')
+      if (by.source === 'codex' && kept().some((t) => t.agent === 'Codex' && t.state === 'working' && !t.session)) throw new Error('A Codex task has only just begun here and has not said yet which chat it is. Try again in a few seconds')
+      const may = allowed(); if (!may) throw new Error('Teamwork is off in this project')
+      if (mode === 'edit' && may !== 'edit') throw new Error('Work that is handed out in this project may only read. The person can allow more on the Agent Hub page under Teamwork')
+      const note = counted()
+      if (again) { const t = known(id); if (t.from?.kind !== 'asked' || t.from.id !== by.id) throw new Error('This chat did not hand out that work'); await goOn({ id, prompt, input }) } else await begin({ id, agent, cwd, mode, prompt, input, from: { kind: 'asked', source: by.source, id: by.id, agent: by.agent, title: '', group: null } })
+      note(); return id
     }),
-    stop: ({ id }) => alone(async () => {
-      const { state } = known(id), dir = join(root, id)
-      if (state === 'working') { writeFileSync(join(dir, 'stop'), '', { mode: 0o600 }); return }
-      if (state !== 'stalled') throw new Error('It is not working now')
-      await endOld(dir); save(join(dir, 'run.json'), { ...cache.get(id).run, state: 'stopped', endedAt: Date.now() })
+    /** Changes what may be handed out, with no work being handed out at that moment. */
+    settle: (f) => alone(async () => f()),
+    /** Ends everything that chats handed out, also what lost its runner. `off` forbids more of it first. */
+    halt: (off) => alone(async () => {
+      off(); const failed = []
+      await Promise.all(kept().filter((t) => t.from?.kind === 'asked' && (t.state === 'working' || t.state === 'stalled')).map((t) => end(t.id).catch((e) => failed.push(`"${short(t.title, 40)}": ${e.message}`))))
+      if (failed.length) throw new Error(`Nothing more is handed out, but this could not be stopped: ${failed.join('. ')}`)
     }),
+    stop: ({ id }) => alone(() => end(id)),
   }
 }

@@ -10,13 +10,13 @@ const viaEditor = (type, body) => new Promise((resolve, reject) => {
 const tellHub = async (body) => editor ? viaEditor('do', body) : (await fetch('/api/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()
 const hubConfig = async () => editor ? viaEditor('config') : (await fetch('/config')).json()
 const section = () => editor ? here : location.hash.slice(1)
-function goTo(view) { if (editor) { here = view; editor.setState({ ...editor.getState(), view }); draw() } else location.hash = view }
+function goTo(view) { teamSaid = null; stopSure = 0; if (editor) { here = view; editor.setState({ ...editor.getState(), view }); draw() } else location.hash = view }
 const newId = () => crypto.randomUUID?.() || [...crypto.getRandomValues(new Uint8Array(16))].map((b, i) => (i === 6 ? b & 15 | 64 : i === 8 ? b & 63 | 128 : b).toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
 
 let net = null // what is on the network, and which hub this is
 const M = new Map(), $ = (id) => document.getElementById(id)
 const COLS = [['needs', 'Needs you'], ['queue', 'Queued'], ['work', 'Working'], ['idle', 'Idle sessions'], ['git', 'To commit or merge', 'Compared with the last fetch on that computer'], ['done', 'Done, last day']]
-const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Usage', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Notes', 'Docs']
+const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Usage', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Notes', 'Teamwork', 'Docs']
 const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad', 'disk full': 'bad', connected: 'go', 'remote login is on': 'go', 'needs setup': 'ask', ready: 'go', 'changes needed': 'ask', 'nearly used up': 'ask', 'used up': 'bad' }
 const pick = { machine: null, type: null }
 const slug = (v) => v.toLowerCase().replace(/ /g, '-'), viewNow = () => VIEWS.find((v) => slug(v) === section()) || (net && !M.size ? 'Computers' : 'Tasks')
@@ -111,7 +111,7 @@ function fillPanel(list) {
   const also = siblings(t)
   refill(shown.detail, [c.state, c.off, c.machine, c.subs, t, !now, also.map((x) => [x.agent, x.state, x.verdict])], () => [
     el('div', TONE[c.state] || 'dim', c.state + (c.machine ? ` on ${c.machine}` : '') + (c.off ? ', last known, not live' : '')), now ? null : el('p', 'ask', 'This is no longer on the board.'),
-    ...(t ? [el('p', '', `${t.agent} in ${t.cwd}`), el('p', 'dim', t.mode === 'edit' ? 'May change files in that folder' : 'May only read'), t.notes ? el('p', 'dim', 'It was given the project\'s notes') : null, t.error ? el('p', 'bad', t.error) : null, t.refused.length ? el('p', 'ask', `Was not allowed to use: ${t.refused.join(', ')}`) : null,
+    ...(t ? [el('p', '', `${t.agent} in ${t.cwd}`), el('p', 'dim', t.mode === 'edit' ? 'May change files in that folder' : 'May only read'), t.notes ? el('p', 'dim', 'It was given the project\'s notes') : null, t.from?.kind === 'asked' ? el('p', 'dim', `${t.from.agent} handed this out from a chat. The answer goes back to that chat.`) : null, t.error ? el('p', 'bad', t.error) : null, t.refused.length ? el('p', 'ask', `Was not allowed to use: ${t.refused.join(', ')}`) : null,
       ...t.turns.flatMap((x, i) => [el('div', 'turn', el('div', 'who', 'You'), el('pre', '', x.prompt)), x.answer || i === t.turns.length - 1 ? el('div', 'turn', el('div', 'who', t.agent), el('pre', '', x.answer || (t.state === 'working' ? 'Working' : 'No answer'))) : null]), t.now ? el('p', 'go', `Now: ${t.now}`) : null,
       ...(also.length ? [el('h3', '', 'Other reviews of the same changes'), ...also.map((x) => { const b = button(`${x.agent}: ${x.verdict || x.state}`, () => { const o = cards(machines()).find((k) => k.task?.id === x.id); if (o) openCard(o) }); return el('p', '', b) })] : [])]
       : [...c.subs.map((x) => el('p', '', x)), el('p', 'dim', c.state === 'same folder' ? HELP.clash : HELP[c.type] || '')])])
@@ -221,6 +221,17 @@ function openNotes(machine, path) {
   text.oninput = live
   panel(`Notes: ${first.n.project}`, el('p', 'dim', `${path}${M.size > 1 ? ` on ${first.m.name}` : ''}`), top, box, el('div', 'acts', start, save, load), say, low, el('div', 'acts', tell)); $('panel').className = 'wide'; shown = { live }; live()
 }
+
+// Chats that hand out work to other agents.
+const ALLOW = [['off', 'Nothing'], ['read', 'Work that only reads'], ['edit', 'Work that may change files']], LINK = { on: 'Connected', old: 'Connected to another copy of Agent Hub', off: 'Not connected' }
+let teamSaid = null // what the last press on this page came to: [tone, text]
+async function teamAsk(body, control, done) {
+  teamSaid = ['dim', 'One moment']; if (control) control.disabled = true; draw()
+  let r; try { r = await tellHub(body) } catch { r = { error: 'The hub is not answering. Look whether it happened before you try again' } }
+  teamSaid = r.error ? ['bad', r.error] : ['go', done]; if (control) control.disabled = false; teamTry += 1; draw()
+}
+let teamTry = 0 // drawn again after each press, so that a choice that was refused goes back
+let stopSure = 0
 
 // Alerts on a phone.
 $('phone').onclick = () => {
@@ -390,6 +401,21 @@ const PAGES = {
     return [all.length > 1 ? el('h3', '', m.name) : '', ...unread(m, 'notes'), old(m, 'notes'), items.length ? table(['Project', 'Notes', 'Changed', 'Chats in VS Code are told', ''], items.map((n) => [n.project, gist(n), n.at ? past(n.at) : '', n.text === null ? '' : n.told.length === 2 ? 'Yes' : n.told.length ? `Only by ${n.told[0]}` : 'No', open(n)]))
       : el('div', 'dim', !m.online ? 'Not connected' : !m.reads.includes('notes') ? 'It has an older Agent Hub, which does not know notes' : fresh(m, 'git') ? 'No projects were found' : 'Still finding your projects')]
   })],
+  Teamwork: (all) => [el('div', 'dim', 'Your own Claude and Codex chats can hand out work to the other agents, get the answer back in the same chat, and use the project\'s notes. You ask for it in the chat, for one: "have Codex build this and Mistral check it". Everything shows on the board.'), teamSaid ? el('div', teamSaid[0], teamSaid[1]) : '', ...all.filter((m) => !m.off).flatMap((m) => {
+    const d = data(m, 'team'), may = !!(m.online && m.canStart && fresh(m, 'team')), lately = sessions(m, 'tasks').filter((t) => t.from?.kind === 'asked'), on = d?.links.some((l) => l.state === 'on')
+    const head = all.length > 1 ? [el('h3', 'big', m.name)] : []
+    if (!d) return [...head, el('div', 'dim', !m.online ? 'Not connected' : !m.reads.includes('team') ? 'It has an older Agent Hub, which does not know teamwork' : 'Reading')]
+    const linker = (l) => { const b = button(l.state === 'on' ? 'Disconnect' : 'Connect', () => teamAsk({ do: 'link', machine: m.id, agent: l.agent, options: l.state === 'on' ? 'off' : 'on' }, b, l.state === 'on' ? `${l.agent}'s new chats no longer have the tools` : `Done. ${l.agent} has the tools in every new chat. A chat that is open now does not have them yet`)); b.disabled = !may; return b }
+    const chooser = (p) => { const s = el('select', '', ...ALLOW.map(([v, label]) => { const o = el('option', '', label); o.value = v; return o })); s.value = p.may || 'off'; s.disabled = !may; s.setAttribute('aria-label', `What chats may hand out in ${p.project}`); s.onchange = () => teamAsk({ do: 'team', machine: m.id, cwd: p.path, options: s.value }, s, s.value === 'off' ? `Nothing more is handed out in ${p.project}. What runs now goes on` : `Chats in ${p.project} may now hand out ${s.value === 'edit' ? 'work that may change files' : 'work that only reads'}`); return s }
+    const opener = (t) => button('Open', () => { const c = cards(machines()).find((k) => k.task?.id === t.id); if (c) openCard(c) })
+    const halt = button(stopSure === m.id ? 'Press again to stop it all' : 'Stop all handed-out work', () => { if (stopSure !== m.id) { stopSure = m.id; draw(); return } stopSure = 0; teamAsk({ do: 'halt', machine: m.id }, halt, 'It is being stopped, and every project is set back to Nothing') }); halt.disabled = !m.online
+    const handed = lately.length || d.items.some((p) => p.may) || on ? [el('h3', '', 'Handed out lately'), lately.length ? table(['Work', 'From', 'To', 'State', 'Last active', ''], lately.slice(0, 20).map((t) => [t.title, t.from.agent, t.agent, toned(t.state), past(t.at), opener(t)])) : el('div', 'dim', 'Nothing yet'), el('div', 'acts', halt)] : []
+    if (m.online && !m.canStart) return [...head, el('div', 'ask', 'To use this, set "allowStart": true in collector.json on that computer, then restart the hub.'), ...handed]
+    return [...head, ...unread(m, 'team'), old(m, 'team'),
+      el('h3', '', '1. Connect your chats'), d.links.length ? table(['Agent', 'Its chats', ''], d.links.map((l) => [l.agent, el('span', l.state === 'on' ? 'go' : l.state === 'old' ? 'ask' : 'dim', LINK[l.state] || l.state), linker(l)])) : el('div', 'dim', 'Claude or Codex was not found here'), el('div', 'dim', 'This adds the tools to that agent\'s own settings. Mistral can be given work, but cannot hand it out yet.'),
+      el('h3', '', '2. Choose what they may hand out'), d.items.length ? table(['Project', 'Chats there may hand out'], [...d.items].sort((a, b) => !!b.may - !!a.may || a.project.localeCompare(b.project)).map((p) => [p.project, chooser(p)])) : el('div', 'dim', fresh(m, 'git') ? 'No projects were found' : 'Still finding your projects'),
+      ...handed]
+  })],
   Docs: (all) => [el('div', 'dim', 'The newest Markdown documents in each project.'), ...all.flatMap((m) => [...unread(m, 'docs'), old(m, 'docs'), ...(data(m, 'docs')?.items || []).flatMap((d) => [el('h3', '', all.length > 1 ? `${d.project} on ${m.name}` : d.project), table(['Document', 'Changed'], d.files.map((f) => [f.name, ago(f.at)]))])])],
 }
 function draw() {
@@ -407,10 +433,10 @@ function draw() {
     const list = stations(all, net)
     for (const [id] of STATIONS) { const mine = list.filter((c) => c.col === id), { n: total, box } = bays.get(id); total.textContent = mine.length; sync(box, [...mine.map(stationItem), ...(mine.length ? [] : [noteItem(!net ? 'Connecting' : id === 'found' ? net.busy ? 'Looking' : 'No other computers were found' : id === 'on' ? 'None yet. Choose one under Found' : 'None')])]) }
   } else {
-    // Notes has buttons, so it is drawn again only when it says something else: a press or the focus is not lost.
-    const y = $('page').scrollTop, sig = view === 'Notes' ? [view, Math.floor(Date.now() / 60000), all.map((m) => [m.id, m.name, m.online, m.off, m.reads, m.sources.notes?.data, m.sources.notes?.error, fresh(m, 'notes'), fresh(m, 'git')])] : [view, Math.random()]
-    const at = [...$('page').querySelectorAll('button')].indexOf(document.activeElement)
-    refill($('page'), sig, () => [el('h2', '', view), ...PAGES[view](all)]); $('page').scrollTop = y; if (at >= 0 && !$('page').contains(document.activeElement)) $('page').querySelectorAll('button')[at]?.focus()
+    // These have buttons, so they are drawn again only when they say something else: a press or the focus is not lost.
+    const y = $('page').scrollTop, of = { Notes: ['notes', 'git'], Teamwork: ['team', 'git', 'tasks'] }[view], sig = of ? [view, Math.floor(Date.now() / 60000), teamSaid, teamTry, stopSure, all.map((m) => [m.id, m.name, m.online, m.off, m.reads, m.canStart, of.map((s) => [s === 'git' ? 0 : s === 'tasks' ? sessions(m, s).filter((t) => t.from?.kind === 'asked').map((t) => [t.id, t.state, t.title]) : data(m, s), m.sources[s]?.error, fresh(m, s)])])] : [view, Math.random()]
+    const at = [...$('page').querySelectorAll('button,select')].indexOf(document.activeElement)
+    refill($('page'), sig, () => [el('h2', '', view), ...PAGES[view](all)]); $('page').scrollTop = y; if (at >= 0 && !$('page').contains(document.activeElement)) $('page').querySelectorAll('button,select')[at]?.focus()
   }
   fillPanel(every)
 }

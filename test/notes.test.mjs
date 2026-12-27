@@ -4,7 +4,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +16,7 @@ import { checked } from '../hub/check.mjs'
 import { newTopic, phoneSettings, phoneWords, send, toPhone, whenToTell } from '../hub/phone.mjs'
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms)), win = process.platform === 'win32'
+process.env.HOME = process.env.USERPROFILE = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-hub-home-'))); test.after(() => rmSync(homedir(), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })) // the lock for notes is in the home folder
 const temp = (t) => { const d = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-hub-'))); t.after(() => rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); return d }
 const text = (d, n = NOTES) => readFileSync(join(d, n), 'utf8')
 

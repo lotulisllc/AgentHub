@@ -25,16 +25,16 @@ const beat = () => writeFileSync(file('beat'), String(Date.now()), { mode: 0o600
 beat()
 
 const env = { ...process.env }
-for (const k of Object.keys(env)) if (/^(CLAUDECODE$|CLAUDE_CODE_|AGENT_HUB_|XPC_SERVICE_NAME$)/.test(k)) delete env[k] // not a part of another session
+for (const k of Object.keys(env)) if (/^(CLAUDECODE$|CLAUDE_(?!CONFIG_DIR$)|AI_AGENT$|AGENT_HUB_|XPC_SERVICE_NAME$)/.test(k)) delete env[k] // not a part of another session
 env.PATH = [...new Set([dirname(process.execPath), ...(env.PATH || env.Path || '').split(delimiter), ...(win ? [] : ['/usr/local/bin', '/opt/homebrew/bin', join(homedir(), '.local', 'bin')])])].filter(Boolean).join(delimiter)
 const [cmd, ...first] = task.command
 // Who is running is written down so that a later stop or reply can find them when this process is gone (tasks.mjs endOld).
 // What a review or a handover tells its agent is in a file of its own; other turns hold their prompt.
 let input; try { input = readFileSync(file(`input-${process.argv[3]}.txt`), 'utf8') } catch { input = run.turns.at(-1).prompt }
-const self = { pid: process.pid, start: (await processStarts([process.pid])).get(process.pid) || null }
+const self = { pid: process.pid, start: win ? Math.round(Date.now() - process.uptime() * 1000) : (await processStarts([process.pid])).get(process.pid) || null }
 if (!mine()) await leave()
 save('who.json', { runner: self })
-const child = spawn(cmd, [...first, ...argsFor({ agent: task.agent, mode: task.mode, session: run.session, resume: run.resume })], { cwd: task.cwd, env, detached: !win, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+const child = spawn(cmd, [...first, ...argsFor({ agent: task.agent, mode: task.mode, session: run.session, resume: run.resume })], { cwd: task.cwd, env, detached: !win, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }), born = Date.now()
 const kill = (name) => { if (win) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }); else try { process.kill(-child.pid, name) } catch { /* gone */ } }
 const MAX_LOG = 100 * 1024 * 1024, MAX_LINE = 16 * 1024 * 1024
 const log = createWriteStream(file('log.jsonl'), { flags: 'a', mode: 0o600 })
@@ -52,7 +52,7 @@ child.stdin.on('error', () => {})
 if (child.pid) processStarts([child.pid]).then((at) => {
   if (over) return
   if (!mine()) { kill('SIGKILL'); over = true; leave(); return }
-  save('who.json', { runner: self, agent: { pid: child.pid, start: at.get(child.pid) || null } })
+  save('who.json', { runner: self, agent: { pid: child.pid, start: win ? born : at.get(child.pid) || null } })
   child.stdin.end(input)
 }).catch((e) => { kill('SIGKILL'); end('failed', `The task could not be written down: ${e.message}`) })
 child.stderr.on('data', (d) => { note(d, child.stderr); err = (err + d).slice(-1500) })
@@ -61,7 +61,7 @@ child.stdout.on('data', (d) => {
   note(d, child.stdout)
   let from = 0, at
   while ((at = d.indexOf(10, from)) >= 0) {
-    if (size <= MAX_LINE) { parts.push(d.subarray(from, at)); const next = turnAfter(turn, task.agent, Buffer.concat(parts).toString('utf8')); if (next !== turn) { turn = next; dirty = true } }
+    if (size <= MAX_LINE) { parts.push(d.subarray(from, at)); const next = turnAfter(turn, task.agent, Buffer.concat(parts).toString('utf8')); if (next !== turn) { const named = next.session !== turn.session; turn = next; dirty = true; if (named && !over) put({}) } }
     parts = []; size = 0; from = at + 1
   }
   size += d.length - from

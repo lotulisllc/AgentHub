@@ -12,7 +12,7 @@ export const data = (m, s) => m.sources[s]?.data
 export const fresh = (m, s) => !!(m.online && m.sources[s]?.fresh)
 export const sessions = (m, s) => data(m, s)?.items || []
 export const CHATS = ['claude', 'codex', 'mistral'], AGENTS = ['tasks', ...CHATS] // the sources that hold agents at work
-export const NAMES = { tasks: 'tasks', claude: 'Claude sessions', codex: 'Codex sessions', mistral: 'Mistral sessions', git: 'git work', docs: 'documents', health: 'its health', usage: 'plan use', notes: 'project notes', work: 'orders and lanes' }
+export const NAMES = { tasks: 'tasks', claude: 'Claude sessions', codex: 'Codex sessions', mistral: 'Mistral sessions', git: 'git work', docs: 'documents', health: 'its health', usage: 'plan use', notes: 'project notes', team: 'teamwork', work: 'orders and lanes' }
 /** Sources a connected computer has not answered for yet. */
 export const awaited = (m) => m.online ? Object.keys(NAMES).filter((s) => !m.sources[s] && (!m.reads?.length || m.reads.includes(s))) : []
 
@@ -83,9 +83,12 @@ export function checkoutOf(m, cwd) {
 /** Agents working now that may change files, by the checkout they work in: folder -> [{ source, agent, title, id }]. */
 export function writers(m) {
   const out = new Map(), own = new Set((fresh(m, 'tasks') ? sessions(m, 'tasks') : []).map((t) => t.session).filter(Boolean))
+  // A chat that handed out work in its own folder waits for it, and was told to leave the files alone.
+  const waits = new Set((fresh(m, 'tasks') ? sessions(m, 'tasks') : []).filter((t) => t.from?.kind === 'asked' && t.state === 'working' && t.mode === 'edit').map((t) => `${t.from.id}|${keyOf(m, checkoutOf(m, t.cwd))}`))
   for (const source of AGENTS) for (const s of fresh(m, source) ? sessions(m, source) : []) {
     if (s.state !== 'working' || !s.cwd || (source === 'tasks' ? s.mode === 'read' : s.reads || own.has(s.id))) continue
     const path = checkoutOf(m, s.cwd), key = keyOf(m, path)
+    if (source !== 'tasks' && waits.has(`${s.id}|${key}`)) continue
     if (!out.has(key)) out.set(key, { path, list: [] })
     out.get(key).list.push({ source, agent: s.agent, title: s.title, id: s.id })
   }
@@ -140,19 +143,19 @@ export function cards(all, now = Date.now()) {
       if (p.length) add('needs', 'any', m, `part ${k}`, 'incomplete', `Some ${what} could not be read`, [...p.slice(0, 3), p.length > 3 ? `and ${p.length - 3} more` : ''], null, { off: !fresh(m, k) })
     }
     const mine = new Set(sessions(m, 'tasks').map((t) => t.session).filter(Boolean)) // shown as tasks, not again as sessions
-    const taken = new Map(), reviews = [] // work that another agent went on with, and what reviewers were asked
-    for (const t of sessions(m, 'tasks')) { if (t.from?.kind === 'review') reviews.push(t); const k = t.from?.kind === 'handoff' && `${t.from.source}|${t.from.id}`; if (k && !(taken.get(k)?.started > t.started)) taken.set(k, t) }
+    const taken = new Map(), reviews = [], asked = new Map() // work that another agent went on with, and what reviewers were asked
+    for (const t of sessions(m, 'tasks')) { if (t.from?.kind === 'review') reviews.push(t); if (t.from?.kind === 'asked') asked.set(t.from.id, [...(asked.get(t.from.id) || []), t]); const k = t.from?.kind === 'handoff' && `${t.from.source}|${t.from.id}`; if (k && !(taken.get(k)?.started > t.started)) taken.set(k, t) }
     /** Who took this work over after it stopped. When it goes on by itself again, it counts as its own again. */
     const next = (source, s) => { const t = taken.get(`${source}|${s.id}`); return t && s.state !== 'working' && t.started >= (Number(s.at) || 0) ? t : null }
     for (const t of sessions(m, 'tasks')) {
       const to = next('tasks', t), bad = stuck(m, t, now), col = to ? 'done' : bad ? 'needs' : { working: 'work', done: 'done', stopped: 'done' }[t.state] || 'needs'
       const note = t.error || (t.now ? `Now: ${t.now}` : t.refused.length ? `Was not allowed to use: ${t.refused.join(', ')}` : '')
-      add(col, 'session', m, `task ${t.id}`, bad?.[0] || t.verdict || t.state, t.title, [[t.agent, t.from?.kind === 'handoff' ? `taken over from ${t.from.agent}` : t.from?.kind === 'review' ? 'review' : 'started here', folder(t.cwd)].join(' · '), to && `Handed over to ${to.agent}`, bad?.[1], note, t.verdict ? t.last.replace(/^\W*verdict\W+(ready|changes needed)\W*/i, '') : t.last], t.at, { off: !fresh(m, 'tasks'), alert: col === 'needs' ? alert(m, t, bad, 'tasks') : null, away: t.state === 'done' && !to ? { ...alert(m, t, null, 'tasks'), done: true, at: t.at } : null, task: { ...t, machine: m.id }, work: { machine: m.id, source: 'tasks', id: t.id, agent: t.agent, cwd: t.cwd, title: t.title, mode: t.mode, review: t.from?.kind === 'review' } })
+      add(col, 'session', m, `task ${t.id}`, bad?.[0] || t.verdict || t.state, t.title, [[t.agent, t.from?.kind === 'handoff' ? `taken over from ${t.from.agent}` : t.from?.kind === 'review' ? 'review' : t.from?.kind === 'asked' ? `handed out by ${t.from.agent}` : 'started here', folder(t.cwd)].join(' · '), to && `Handed over to ${to.agent}`, bad?.[1], note, t.verdict ? t.last.replace(/^\W*verdict\W+(ready|changes needed)\W*/i, '') : t.last], t.at, { off: !fresh(m, 'tasks'), alert: col === 'needs' ? alert(m, t, bad, 'tasks') : null, away: t.state === 'done' && !to && t.from?.kind !== 'asked' ? { ...alert(m, t, null, 'tasks'), done: true, at: t.at } : null, task: { ...t, machine: m.id }, work: { machine: m.id, source: 'tasks', id: t.id, agent: t.agent, cwd: t.cwd, title: t.title, mode: t.mode, review: t.from?.kind === 'review' } })
     }
     for (const src of CHATS) for (const s of sessions(m, src)) {
       if (mine.has(s.id)) continue
       const to = next(src, s), bad = stuck(m, s, now), col = to ? 'done' : bad ? 'needs' : { 'needs you': 'needs', stalled: 'needs', failed: 'needs', 'out of usage': 'needs', working: 'work', done: 'done' }[s.state] || 'idle'
-      add(col, 'session', m, `${s.agent} ${s.id}`, bad?.[0] || s.state, s.title, [[s.agent, s.where, folder(s.cwd)].filter(Boolean).join(' · '), to && `Handed over to ${to.agent}`, bad?.[1], s.now ? `Now: ${s.now}` : s.last], s.at,
+      add(col, 'session', m, `${s.agent} ${s.id}`, bad?.[0] || s.state, s.title, [[s.agent, s.where, folder(s.cwd)].filter(Boolean).join(' · '), to && `Handed over to ${to.agent}`, bad?.[1], ...(asked.get(s.id) || []).slice(0, 3).map((t) => `Handed to ${t.agent}: ${t.state}`), s.now ? `Now: ${s.now}` : s.last], s.at,
         { off: !fresh(m, src), alert: col === 'needs' && s.state !== 'needs you' ? alert(m, s, bad, src) : null, away: col === 'needs' && s.state === 'needs you' ? alert(m, s, null, src) : null, work: { machine: m.id, source: src, id: s.id, agent: s.agent, cwd: s.cwd, title: s.title } }) // a chat's question is already in front of its reader
     }
     for (const { path, list } of writers(m).values()) if (list.length > 1) {

@@ -1,12 +1,12 @@
 # Agent Hub
 
-One live page showing what your coding agents are doing on all your computers, and the git work they have left uncommitted, unpushed or unmerged. If you allow it, you can start new Claude, Codex and Mistral tasks from it too, have one agent review another's work, hand work over when an agent runs out, and keep notes for each project that every agent gets.
+One live page showing what your coding agents are doing on all your computers, and the git work they have left uncommitted, unpushed or unmerged. If you allow it, you can start new Claude, Codex and Mistral tasks from it too, have one agent review another's work, hand work over when an agent runs out, keep notes for each project that every agent gets, and let your own chats hand out work to the other agents.
 
 It reads the session files that Claude Code, Codex and Mistral Vibe already write, so chats open in VS Code appear without any setup in VS Code.
 
 ![A 40 second tour with made-up sample data from a bakery: the board, plan usage, reviews by other agents, project notes, phone alerts, computers, network and git work](docs/demo.gif)
 
-Latest version: 0.8.0. See [What's new](CHANGELOG.md).
+Latest version: 0.9.0. See [What's new](CHANGELOG.md).
 
 ## What you need
 
@@ -124,12 +124,12 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 
 ![The board with made-up sample data from a bakery: what needs you, what is queued, working and done, on two computers](docs/board.png)
 
-A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has Agents, [Usage](#usage), [Computers](#computers), [Network](#network), Insights, Code base, Apps (your projects), [Notes](#notes) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
+A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has Agents, [Usage](#usage), [Computers](#computers), [Network](#network), Insights, Code base, Apps (your projects), [Notes](#notes), [Teamwork](#teamwork) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
 
 | Cards | Source |
 |---|---|
 | Needs you | Sessions that asked a question, agents that may be stuck, agents in each other's way, blocked orders, computers offline |
-| Sessions | Claude Code (`~/.claude/sessions`), Codex (`~/.codex/sessions`) and Mistral Vibe (`~/.vibe/logs/session`), the last two for 24 hours |
+| Sessions | Claude Code (`~/.claude/sessions`), Codex (`~/.codex/sessions`) and Mistral Vibe (`~/.vibe/logs/session`), the last two for 24 hours. Where `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `VIBE_HOME` is set, those folders instead |
 | Branches | Uncommitted files, unpushed commits, and branches not merged into the default branch |
 | Orders, Lane issues | Your own plug-in, if you add one |
 
@@ -243,6 +243,43 @@ Agents forget everything between tasks, and Claude does not know what Codex was 
 
 Keep them short: they are sent along with every task, so long ones cost tokens. Agents get the first 20,000 characters. Never put a key or password in them. The notes go to the service of whichever agent you start, and an agent takes them seriously, so read the ones in a project you got from someone else before you start a task there. Changing notes on the page needs `"allowStart": true` on that computer.
 
+## Teamwork
+
+Your own Claude and Codex chats can hand out work to the other agents and get the answer back in the same chat. You stay in one chat and say, for one: "have Codex build this and Mistral check it". Nobody has to copy anything from window to window.
+
+![The Teamwork section with made-up sample data: which chats are connected, what each project allows, and what was handed out lately](docs/teamwork.png)
+
+**To begin,** open **Teamwork** in the menu:
+
+1. **Connect** Claude, Codex or both. This adds the tools to that agent's own settings, with its own command (`claude mcp add`, `codex mcp add`). Chats you open from then on have them
+2. **Choose** for each project what its chats may hand out: nothing (the default), work that only reads, or work that may change files
+
+A chat then has these tools:
+
+| Tool | What it does |
+|---|---|
+| See who is working | The agents at work in this project, what each is doing, and who can be given work |
+| Hand out work | Starts another agent at once. It is told only what the chat tells it, and the project's [notes](#notes) |
+| Get the answer | Waits for it, so that the answer lands in your chat |
+| Stop work | Stops what this chat handed out |
+| Read and add notes | The project's `AGENT-NOTES.md`, if you started one |
+
+**What keeps it in hand:**
+
+- Claude and Codex ask you before they use a tool that starts or stops work or adds a note, unless you told them not to ask
+- Work that was handed out, and any task started from the hub, cannot hand out more
+- 12 pieces of work an hour on one computer, and no more at once than `maxTasks`. Work that changes files does not start in a folder where another agent may be changing files
+- Everything is a card on the board, with who handed it out. **Stop all handed-out work** stops it and sets every project back to nothing
+
+**What it cannot do:**
+
+- A chat whose turn has ended does not notice an answer that comes later. It waits for the answer, or you ask it again
+- Work goes to agents on the same computer, and only within one git project and its worktrees. The chat has to be open in that project, or in a folder that holds it
+- Mistral can be given work, but cannot hand it out: its chats do not say who they are. The same goes for ChatGPT's own website and app, which can only reach servers on the internet
+- These are limits for agents that play along, not a wall. An agent that may run any command on your computer could also start another one by itself
+
+Another agent can be wrong, so have work that matters checked. Everything needs `"allowStart": true` on that computer, and counts towards the plan of the agent that does it. The hub does not have to be running.
+
 ## Usage
 
 How much of each plan is used, when it starts again, and the tokens of the last 24 hours:
@@ -325,7 +362,7 @@ Hubs on different computers on one network know nothing of each other either. A 
 - The page shows the last message of each session. That text travels only over your own SSH connections.
 - The hub looks at the network only as described under [Computers](#computers) and [Network](#network). What it finds stays on this computer.
 - Nothing leaves your computers through the hub itself, except phone alerts once you turn them on (see [On your phone](#on-your-phone)). Agents talk to their own services, as always.
-- The collectors only read, apart from the tasks you start and the notes you change, and do not open key or login files. From `~/.claude.json`, which also holds your account's name and settings, only the plan figures are used. A review reads new files that git does not know yet, except those named above. Git runs with optional locks, hooks, file monitors, network access and a repository's own filter commands turned off (Git LFS stays on, unless the repository adds commands to it).
+- The collectors only read, apart from the tasks you start, the notes you change and the tools you connect under [Teamwork](#teamwork), and do not open key or login files. From `~/.claude.json`, which also holds your account's name and settings, only the plan figures are used. A review reads new files that git does not know yet, except those named above. Git runs with optional locks, hooks, file monitors, network access and a repository's own filter commands turned off (Git LFS stays on, unless the repository adds commands to it).
 - `machines.json` and `collector.json` name commands that run as you. Your work plug-in is your own code: Agent Hub cannot limit what it does.
 
 ## Adding an agent

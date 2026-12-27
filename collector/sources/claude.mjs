@@ -1,7 +1,7 @@
 // Claude Code writes one record per running session in ~/.claude/sessions/<pid>.json, VS Code windows included.
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { outOfUsage, parse, plain, processStarts, short, stepAfter, tailLines } from '../util.mjs'
+import { claudeDir, outOfUsage, parse, plain, processStarts, short, stepAfter, tailLines } from '../util.mjs'
 
 const alive = (pid) => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
 const cache = new Map() // transcript path -> { key, value }
@@ -54,7 +54,7 @@ const SLACK = process.platform === 'darwin' ? 3000 : 60000
 const UNPROVEN = 2 * 3600000 // a busy record this old, whose process cannot be checked, is not called working
 
 export async function claude(home, { starts = processStarts, now = Date.now() } = {}) {
-  const root = join(home, '.claude'), dir = join(root, 'sessions'), items = [], problems = []
+  const root = claudeDir(home), dir = join(root, 'sessions'), items = [], problems = []
   let names
   try { names = readdirSync(dir) } catch (e) { if (e.code === 'ENOENT') return { items, problems }; throw e }
   const records = []

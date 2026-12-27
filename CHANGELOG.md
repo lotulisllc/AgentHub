@@ -2,6 +2,11 @@
 
 The newest version is on top. To get it, see [Update and remove](README.md#update-and-remove). Update your other computers too: a computer with an older version still shows its sessions, but the newer features do not work for it.
 
+## 0.9.0 (27 December 2026)
+
+- **Teamwork.** Your own Claude and Codex chats can see who else is working in the project, hand out work to another agent, and get the answer back in the same chat. Off until you connect a chat and allow it in a project. [More](README.md#teamwork)
+- Agents can add a line to a project's notes from any connected chat.
+
 ## 0.8.0 (27 December 2026)
 
 - **Notes.** Each project can keep one file, `AGENT-NOTES.md`, with its decisions, rules, traps and what is left. Every task, review and handover started from the hub gets it, whichever agent does the work. Nothing is written until you press **Start notes**. [More](README.md#notes)

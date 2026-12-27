@@ -1,6 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
+import { closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+/** Where Claude Code and Codex keep their things: in the home folder, or where their own setting says. */
+export const claudeDir = (home) => process.env.CLAUDE_CONFIG_DIR || join(home, '.claude'), claudeFile = (home) => join(process.env.CLAUDE_CONFIG_DIR || home, '.claude.json'), codexDir = (home) => process.env.CODEX_HOME || join(home, '.codex')
 
 /** Bytes `from` to the end of a file, as { lines, end }: whole lines only, `end` is where the next read starts. */
 export function linesFrom(path, from = 0, max = 64 * 1024 * 1024) {
@@ -33,6 +37,21 @@ export function stepAfter(was, name, input) {
 }
 /** Whether an agent's error says that the plan or its credit is used up. */
 export const outOfUsage = (s) => /usage.?limit|hit your .*limit|limit reached|rate_limit|insufficient_quota|credit balance/i.test(String(s || ''))
+/**
+ * Runs `f` while no other program of Agent Hub on this computer holds `lock`, a folder. A lock is never taken from another:
+ * breaking one safely cannot be done with files alone, and one is left behind only by a crash or a power cut within these moments.
+ */
+export async function alone(lock, busy, f) {
+  mkdirSync(dirname(lock), { recursive: true, mode: 0o700 })
+  for (const until = Date.now() + 10000; ;) {
+    try { mkdirSync(lock); break } catch (e) { if (e.code !== 'EEXIST' && e.code !== 'EPERM') throw e }
+    if (Date.now() > until) throw new Error(`${busy}. Try again. If this stays, delete ${lock}`)
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  const free = () => rmSync(lock, { recursive: true, force: true })
+  process.once('exit', free) // the program may be told to end meanwhile
+  try { return await f() } finally { process.removeListener('exit', free); free() }
+}
 export const parse = (line) => { try { return JSON.parse(line) } catch { return null } }
 export const short = (s, n = 220) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t }
 /** Agent text without its Markdown marks, on one line. */
@@ -75,9 +94,15 @@ export const run = (cmd, args, { cwd, env = process.env, timeout = 30000, max = 
   child.on('error', (e) => { err = e.message; finish(false) }).on('close', (code) => finish(code === 0))
 })
 /** When each process started, as pid -> ms. A pid is missing when the system cannot say. */
-export async function processStarts(pids) {
+export async function processStarts(pids, sure = false) {
   const out = new Map()
-  if (!pids.length || process.platform === 'win32') return out
+  if (!pids.length) return out
+  if (process.platform === 'win32') { // takes a second there, so only where it must be known (`sure`)
+    if (!sure) return out
+    const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Get-Process -Id ${pids.map(Number).join(',')} -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) $(([DateTimeOffset]$_.StartTime).ToUnixTimeMilliseconds())" }`], { timeout: 15000 })
+    for (const l of r.out.split('\n')) { const m = /^\s*(\d+) (\d+)\s*$/.exec(l); if (m) out.set(Number(m[1]), Number(m[2])) }
+    return out
+  }
   const r = await run('ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], { env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' }, timeout: 5000 })
   for (const l of r.out.split('\n')) { const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(l), at = m && Date.parse(`${m[2]} UTC`); if (at) out.set(Number(m[1]), at) }
   return out

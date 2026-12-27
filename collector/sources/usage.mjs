@@ -3,7 +3,7 @@
 // Mistral Vibe keeps no limits. Nothing is asked of any service.
 import { open, readFile, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { parse } from '../util.mjs'
+import { claudeDir, claudeFile as claudeSettings, codexDir, parse } from '../util.mjs'
 
 const HOUR = 3600000, DAY = 24 * HOUR, CHUNK = 1024 * 1024, MAX_LINE = 32 * CHUNK
 const num = (v) => typeof v === 'number' && Number.isFinite(v) ? v : 0
@@ -94,13 +94,13 @@ export function usageReader(home, { vibe = join(process.env.VIBE_HOME || join(ho
     const since = now - DAY, problems = [], items = []
     const part = async (name, f) => { try { await f() } catch (e) { problems.push(`${name}'s usage: ${e.code || e.message}`) } }
     await part('Claude', async () => {
-      const files = await filesSince(join(home, '.claude', 'projects'), since)
+      const files = await filesSince(join(claudeDir(home), 'projects'), since)
       await follow(files, (l, f, s) => claude(l, f, s, since))
-      const p = join(home, '.claude.json')
+      const p = claudeSettings(home)
       try { const s = await stat(p), key = `${s.size}:${s.mtimeMs}`; if (claudeFile.key !== key) claudeFile = { key, value: claudeLimits(await readFile(p, 'utf8')) } } catch (e) { if (e.code !== 'ENOENT') throw e; claudeFile = { key: '', value: null } }
     })
     await part('Codex', async () => {
-      const files = (await filesSince(join(home, '.codex', 'sessions'), now - 8 * DAY)).sort((a, b) => a.at - b.at)
+      const files = (await filesSince(join(codexDir(home), 'sessions'), now - 8 * DAY)).sort((a, b) => a.at - b.at)
       await follow(files, (l, f, s) => codex(l, f, s, since))
     })
     let vibes = null; await part('Mistral', async () => { vibes = await mistral(since) })

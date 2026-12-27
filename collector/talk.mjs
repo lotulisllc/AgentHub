@@ -2,7 +2,7 @@
 import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { transcriptOf } from './sources/claude.mjs'
-import { linesFrom, parse } from './util.mjs'
+import { claudeDir, codexDir, linesFrom, parse } from './util.mjs'
 
 const HEAD = 4 * 1024 * 1024, TAIL = 32 * 1024 * 1024, KEEP = 10, LONG = 20000 // characters of one request or answer
 const NOT_ASKED = /^\s*(<\/?[a-z][\w-]*[\s>]|# AGENTS\.md)/i // what the editor or the agent itself put there, not the person
@@ -46,8 +46,8 @@ function hear(source, files) {
 }
 export function talk(home, source, item) {
   let files = []
-  if (source === 'claude') files = [transcriptOf(join(home, '.claude'), item.id, item.cwd, [])]
-  if (source === 'codex') { const root = join(home, '.codex', 'sessions'); files = readdirSync(root, { recursive: true }).filter((x) => String(x).endsWith(`${item.id}.jsonl`)).slice(0, 1).map((n) => join(root, String(n))) }
+  if (source === 'claude') files = [transcriptOf(claudeDir(home), item.id, item.cwd, [])]
+  if (source === 'codex') { const root = join(codexDir(home), 'sessions'); files = readdirSync(root, { recursive: true }).filter((x) => String(x).endsWith(`${item.id}.jsonl`)).slice(0, 1).map((n) => join(root, String(n))) }
   if (source === 'mistral') { const dir = join(process.env.VIBE_HOME || join(home, '.vibe'), 'logs', 'session', 'unified', item.id, 'journal'); files = readdirSync(dir).filter((n) => n.endsWith('.jsonl')).sort().map((n) => join(dir, n)) }
   return hear(source, files.filter(Boolean))
 }

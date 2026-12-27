@@ -23,7 +23,7 @@ const quietMs = (Number(cfg.quietMinutes) > 0 ? Number(cfg.quietMinutes) : 15) *
 const alertCommand = Array.isArray(cfg.alertCommand) && cfg.alertCommand.length ? cfg.alertCommand.map(String) : null
 const SILENT = cfg.silentMs || 20000 // no line for this long: the computer is offline
 const MAX_LINE = 16 * 1024 * 1024, MAX_WAITING = 16 * 1024 * 1024
-const SLOW = ['review', 'handoff'] // these read the changes in a project first, which takes a while in a big one
+const SLOW = ['review', 'handoff', 'link'] // these read the changes in a project first, or wait for an agent's own command
 const runUrl = /^https?:\/\//.test(cfg.runUrl || '') ? cfg.runUrl : null
 
 // Each source: { data, error, fresh, checked, limit }. fresh is false from a disconnect until that source is read again.
@@ -189,7 +189,7 @@ function act(req, res) {
     if (cfg.sample) return say(409, { error: 'This is sample data. Start your own hub to do this' })
     const ask = links.get(b.machine)
     if (!ask) return say(409, { error: 'That computer is not connected now' })
-    const r = await ask({ req: randomUUID(), do: b.do, id: b.id, agent: b.agent, cwd: b.cwd, mode: b.mode, prompt: b.prompt, anyway: b.anyway, scope: b.scope, group: b.group, source: b.source, from: b.from })
+    const r = await ask({ req: randomUUID(), do: b.do, id: b.id, agent: b.agent, cwd: b.cwd, mode: b.mode, prompt: b.prompt, anyway: b.anyway, scope: b.scope, group: b.group, source: b.source, from: b.from, options: b.options })
     say(r.error ? 409 : 200, r)
   }
 }

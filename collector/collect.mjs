@@ -3,7 +3,7 @@
 // It only reads, unless collector.json has "allowStart": true: then the hub may start, answer and stop tasks (tasks.mjs).
 //   node collect.mjs [--once | --doctor]     settings: collector.json beside package.json (see the README)
 // Messages: hello; data (a source's new reading, or its error); check (a source was read again and nothing changed); beat;
-// reply (to a request on stdin: { req, do: start | reply | stop | review | handoff | notes | tell, ... }).
+// reply (to a request on stdin: { req, do: start | reply | stop | review | handoff | notes | tell | team | link | halt, ... }).
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, platform, setPriority } from 'node:os'
@@ -21,6 +21,7 @@ import { inDesktop, leaveDesktop, overSsh } from './desktop.mjs'
 import { allNotes, notesFor, saveNotes, tellChats } from './notes.mjs'
 import { talk } from './talk.mjs'
 import { findAgents, taskList } from './tasks.mjs'
+import { link, nothingAllowed, setTeam, teamNow } from './team.mjs'
 import { run, stopAll } from './util.mjs'
 
 const home = homedir(), once = process.argv.includes('--once')
@@ -88,6 +89,11 @@ const noteJobs = {
   notes: ({ cwd, prompt, from }) => saveNotes(noted(cwd), prompt ?? '', from),
   tell: ({ cwd }) => tellChats(noted(cwd)),
 }
+const teamJobs = {
+  team: ({ cwd, options }) => tasks.settle(() => setTeam(home, noted(cwd), options)),
+  link: ({ agent, options }) => link(home, String(agent), options === 'on', agents[agent]),
+  halt: () => tasks.halt(() => nothingAllowed(home)),
+}
 const noted = (cwd) => { if (!projects.some((p) => p.path === cwd)) throw new Error('That is not a project the hub knows on this computer'); return cwd }
 function docsNow() {
   const inRepo = (p) => checkouts.some((c) => inside(p, c)), loose = seen(places).filter((p) => !inRepo(p) && existsSync(p))
@@ -97,8 +103,8 @@ const jobs = [
   ['tasks', 1000, 20000, () => tasks.list()], ['health', 10000, 60000, healthReader()],
   ['claude', 1500, 20000, chat('claude', () => claude(home))],
   ['codex', 3000, 30000, chat('codex', () => codex())], ['mistral', 3000, 30000, chat('mistral', () => mistral())],
-  ['git', 10000, 900000, async () => { const r = await git(), had = projects.map((p) => p.path).join('\n'); checkouts = r.items.flatMap((x) => x.trees.filter((t) => !t.error).map((t) => t.path)); projects = r.items.map((x) => ({ name: x.name, path: x.repo, trees: x.trees.map((t) => t.path) })); if (!once && projects.map((p) => p.path).join('\n') !== had) tick('notes', () => allNotes(projects)); return r }],
-  ['docs', 60000, 300000, docsNow], ['usage', 60000, 300000, usageReader(home)], ['notes', 10000, 60000, () => allNotes(projects)], ['work', 180000, 300000, work],
+  ['git', 10000, 900000, async () => { const r = await git(), had = projects.map((p) => p.path).join('\n'); checkouts = r.items.flatMap((x) => x.trees.filter((t) => !t.error).map((t) => t.path)); projects = r.items.map((x) => ({ name: x.name, path: x.repo, trees: x.trees.map((t) => t.path) })); if (!once && projects.map((p) => p.path).join('\n') !== had) { tick('notes', () => allNotes(projects)); tick('team', () => teamNow(home, projects, agents)) } return r }],
+  ['docs', 60000, 300000, docsNow], ['usage', 60000, 300000, usageReader(home)], ['notes', 10000, 60000, () => allNotes(projects)], ['team', 10000, 60000, () => teamNow(home, projects, agents)], ['work', 180000, 300000, work],
 ]
 /** What `agent-hub doctor` asks of each computer: { type, host, node, canStart, agents: [{ name, signedIn }], problems, notes }. */
 async function doctor() {
@@ -106,8 +112,10 @@ async function doctor() {
   if (!(await run('git', ['--version'], { timeout: 10000 })).ok) problems.push('git is not installed, so git work cannot be shown')
   for (const r of roots) if (!existsSync(r)) problems.push(`The folder ${r} in collector.json ("roots") does not exist`)
   if (!roots.length) problems.push('No folder to look for projects in. Set "roots" in collector.json')
-  const lock = join(home, '.agent-hub', 'tasks', 'lock')
-  try { if (Date.now() - statSync(lock).mtimeMs > 60000) problems.push(`A lock was left behind, so tasks cannot be started. Delete ${lock}`) } catch { /* none, as it should be */ }
+  for (const [what, ...at] of [['tasks cannot be started', 'tasks', 'lock'], ['notes cannot be changed', 'notes.lock']]) {
+    const lock = join(home, '.agent-hub', ...at)
+    try { if (Date.now() - statSync(lock).mtimeMs > 60000) problems.push(`A lock was left behind, so ${what}. Delete ${lock}`) } catch { /* none, as it should be */ }
+  }
   // Only whether it worked is used: what these commands print names the account.
   const signedIn = await Promise.all(Object.entries(found).map(async ([name, [cmd, ...first]]) => ({ name, signedIn: AGENTS[name].signedIn && (await run(cmd, [...first, ...AGENTS[name].signedIn], { timeout: 15000 })).ok })))
   const notes = installed().filter((n) => AGENTS[n] && !found[n]).map((n) => `${n} can be watched but not started: its command "${AGENTS[n].command}" was not found`)
@@ -126,13 +134,16 @@ async function doctorInDesktop() {
 async function request(m) {
   let error = null
   try {
-    if (!mayStart) throw new Error('Starting tasks is off on this computer. Set "allowStart": true in its collector.json')
+    if (!mayStart && m.do !== 'halt') throw new Error('Starting tasks is off on this computer. Set "allowStart": true in its collector.json')
     if (Object.hasOwn(noteJobs, m.do)) await noteJobs[m.do](m)
+    else if (Object.hasOwn(teamJobs, m.do)) await teamJobs[m.do](m)
     else if (['start', 'reply', 'stop', 'review', 'handoff'].includes(m.do)) await tasks[m.do](m)
     else throw new Error('Unknown request')
   } catch (e) { error = String(e.message || e).slice(0, 240) }
   await write({ type: 'reply', req: m.req, error })
-  if (!error) if (Object.hasOwn(noteJobs, m.do)) tick('notes', () => allNotes(projects)); else tick('tasks', () => tasks.list())
+  if (error) return
+  if (Object.hasOwn(noteJobs, m.do)) tick('notes', () => allNotes(projects)); else tick('tasks', () => tasks.list())
+  if (Object.hasOwn(teamJobs, m.do)) tick('team', () => teamNow(home, projects, agents))
 }
 if (process.argv.includes('--doctor')) { await write((overSsh() && await doctorInDesktop()) || await doctor()); process.stdout.write('', () => process.exit(0)); await new Promise(() => {}) }
 await write({ type: 'hello', host: hostname(), platform: platform(), agents: installed(), canStart: mayStart ? Object.keys(agents) : null, limits: Object.fromEntries(jobs.map(([s, , l]) => [s, l])) })

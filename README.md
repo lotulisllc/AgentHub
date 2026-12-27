@@ -4,7 +4,9 @@ One live page showing what your coding agents are doing on all your computers, a
 
 It reads the session files that Claude Code, Codex and Mistral Vibe already write, so chats open in VS Code appear without any setup in VS Code.
 
-![The board with made-up sample data from a bakery: what needs you, what is queued, working and done, on two computers](docs/board.png)
+![A 40 second tour with made-up sample data from a bakery: the board, plan usage, reviews by other agents, project notes, phone alerts, computers, network and git work](docs/demo.gif)
+
+Latest version: 0.8.0. See [What's new](CHANGELOG.md).
 
 ## What you need
 
@@ -119,6 +121,8 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 `--wait` prints the answer when it is there, and `-` takes the task from another command: `git diff | agent-hub run claude - --wait`.
 
 ## What it shows
+
+![The board with made-up sample data from a bakery: what needs you, what is queued, working and done, on two computers](docs/board.png)
 
 A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has Agents, [Usage](#usage), [Computers](#computers), [Network](#network), Insights, Code base, Apps (your projects), [Notes](#notes) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
 

@@ -36,6 +36,22 @@ Next steps, both optional: [start agents from the page](#starting-tasks) and [ad
 
 To look at it first with sample data: `AGENT_HUB_CONFIG=examples/demo.json npm start`, then open http://localhost:4781. Ctrl+C ends it.
 
+## Common questions
+
+**How does it start?** `agent-hub` starts the hub in the background and opens the board. Closing the board or the terminal stops nothing; `agent-hub quit` does.
+
+**How do computers connect?** One computer runs the hub and reaches the others over SSH. Each needs this folder, Node and git. Add one with `agent-hub add <ssh host>` (see [More computers](#more-computers)). When one drops off, its cards are marked as old and the hub keeps trying to reach it.
+
+**How many computers and sessions can it handle?** There is no set limit on either. It has been used with a few computers so far, not with dozens. Tasks started from the hub are limited to 3 at once on each computer; change that with `maxTasks`. Your agents' own plans limit them too.
+
+**Are sessions added by themselves?** Yes. Claude Code, Codex and Mistral Vibe write each session to files on their computer. Agent Hub reads those every few seconds, so a new session appears without any setup.
+
+**Do I need VS Code or Cursor?** No. Sessions in a terminal are seen too, and tasks started from the hub run in the background without an editor.
+
+**Can I run agents from it?** Yes, once you allow it on a computer (see [Starting tasks](#starting-tasks)). You can start a task, reply to it and stop it. Chats you opened yourself can be watched, not answered.
+
+**Can I add another AI?** Yes, with some code: two small files for an AI that has a command of its own (see [Adding an agent](#adding-an-agent)).
+
 ## Four ways to see it
 
 | Command | Where it opens |

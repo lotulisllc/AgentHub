@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { get } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { cards, reading } from '../hub/cards.mjs'
@@ -13,17 +13,19 @@ const hub = fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), wait =
 const HELLO = { type: 'hello', host: 'h', agents: [], limits: { claude: 400 } }
 const DATA = { type: 'data', source: 'claude', data: { items: [{ agent: 'Claude', id: '1', title: 'T', cwd: '/x', state: 'working', at: 1 }], problems: [] } }
 /** A hub over one made-up collector: `body` is its script, with say(object). */
-async function start(t, body, more = {}) {
+async function start(t, body, more = {}, files = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agent-hub-')), cfg = join(dir, 'machines.json'), pids = join(dir, 'pids')
   const script = `const fs=require('fs');fs.appendFileSync(${JSON.stringify(pids)},process.pid+'\\n');const say=o=>process.stdout.write(JSON.stringify(o)+'\\n');const HELLO=${JSON.stringify(HELLO)},DATA=${JSON.stringify(DATA)};const RUN=fs.readFileSync(${JSON.stringify(pids)},'utf8').trim().split('\\n').length;setInterval(()=>{},1000);${body}`
-  writeFileSync(cfg, JSON.stringify({ port: 0, alerts: false, machines: [{ id: 'm', name: 'M', type: 'command', command: [process.execPath, '-e', script] }], ...more }))
-  const child = spawn(process.execPath, [hub], { env: { ...process.env, AGENT_HUB_CONFIG: cfg, AGENT_HUB_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'] })
+  writeFileSync(cfg, JSON.stringify({ port: 0, alerts: false, search: false, machines: [{ id: 'm', name: 'M', type: 'command', command: [process.execPath, '-e', script] }], ...more })); for (const [n, text] of Object.entries(files)) writeFileSync(join(dir, n), text, { mode: 0o755 })
+  const child = spawn(process.execPath, [hub], { env: { ...process.env, HOME: dir, USERPROFILE: dir, PATH: `${dir}${delimiter}${process.env.PATH}`, AGENT_HUB_CONFIG: cfg, AGENT_HUB_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'] })
   t.after(async () => { if (child.exitCode === null) { child.kill('SIGKILL'); await wait(100) } for (const p of all()) try { process.kill(p, 'SIGKILL') } catch { /* gone */ } rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) })
   const all = () => existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n').map(Number) : []
   const url = await new Promise((r, no) => child.on('exit', () => no(new Error('the hub ended'))).stdout.on('data', (d) => { const m = /http:\/\/localhost:\d+/.exec(d); if (m) r(m[0].replace('localhost', '127.0.0.1')) }))
   const state = async () => (await (await fetch(`${url}/api/state`)).json())[0]
   const until = async (f, what) => { for (let i = 0; i < 160; i += 1) { const s = await state(); if (f(s)) return s; await wait(50) } assert.fail(`never: ${what}`) }
-  return { child, url, until, pids: all }
+  const ask = async (body, origin = url) => (await fetch(`${url}/api/do`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) })).json()
+  const network = async (f, what) => { for (let i = 0; i < 160; i += 1) { const n = await (await fetch(`${url}/api/network`)).json(); if (f(n)) return n; await wait(50) } assert.fail(`never: ${what}`) }
+  return { child, url, until, ask, network, dir, cfg: () => JSON.parse(readFileSync(cfg, 'utf8')), pids: all }
 }
 test('an empty column says what is being read and where, and only for what it shows', () => {
   const m = (name, sources, online = true) => ({ name, online, reads: ['claude', 'git'], sources }), got = { checked: 1 }
@@ -87,4 +89,34 @@ test('the sample plug-in passes the check', async () => {
   const { run } = await import('../collector/util.mjs')
   const r = await run(process.execPath, [fileURLToPath(new URL('../examples/work-plugin.mjs', import.meta.url))])
   assert.equal(checked({ type: 'data', source: 'work', data: JSON.parse(r.out) }).error, undefined)
+})
+test('the page finds a computer, connects it, switches it off and on, and removes it', { skip: process.platform === 'win32' }, async (t) => {
+  // A made-up ssh: "locked" refuses the key; any other host has Node and an Agent Hub whose collector says hello.
+  const reply = "const say=o=>process.stdout.write(JSON.stringify(o)+'\\n');if(process.argv.includes('--doctor')){say({type:'doctor',host:'h',node:'22.0.0',canStart:false,agents:[],problems:[]});process.exit()}say({type:'hello',host:'h',agents:[],limits:{claude:60000}});setInterval(()=>say({type:'beat'}),100);process.stdin.on('end',()=>process.exit()).resume()"
+  const h = await start(t, "say(HELLO);setInterval(()=>say({type:'beat'}),100)", { search: true, networkCommand: [process.execPath, '-e', 'console.log(JSON.stringify([{address:"10.0.0.7",name:"Mac",services:["Remote login (SSH)"],from:["Scan"]},{address:"10.0.0.9",host:"locked",services:["File sharing"],from:["Scan"]}].slice(0,process.argv[1]==="scan"?2:1)))'] },
+    { 'collect.cjs': reply, ssh: `#!/bin/sh\n[ "$1" = -G ] && exit 1\nwhile [ "$1" != "--" ]; do shift; done\n[ "$2" = locked ] && { echo "locked: Permission denied (publickey)." >&2; exit 255; }\ncase "$3" in *REACHED*) echo NODE=${process.execPath}; echo HUB=/nowhere; echo REACHED;; *) case "$3" in *--doctor) a=--doctor;; esac; exec ${process.execPath} "$(dirname "$0")/collect.cjs" $a;; esac\n` })
+  const first = await h.network((n) => n.looked && !n.busy, 'first look'); assert.deepEqual(first.items.map((i) => i.name), ['Mac']) // by itself, the first time
+  assert.match((await h.ask({ do: 'scan' }, 'http://evil.example')).error, /own page/)
+  assert.equal((await h.ask({ do: 'scan' })).error, null); await h.network((n) => n.items.length === 2 && !n.busy, 'scan')
+  await h.ask({ do: 'connect', id: '10.0.0.9' }); const locked = (await h.network((n) => n.items.some((i) => i.problem && !i.checking), 'needs setup')).items.find((i) => i.problem)
+  assert.match(locked.problem, /Permission denied/); assert.equal(locked.run, 'ssh-copy-id locked'); assert.equal(h.cfg().machines.length, 1)
+  for (const [body, why] of [[{ id: '-oProxyCommand=x' }, /Write the name/], [{ id: 'a b' }, /Write the name/], [{ id: 'x', user: '-l' }, /user name/], [{ id: 'x', user: 'a@b' }, /user name/]]) assert.match((await h.ask({ do: 'connect', ...body })).error, why)
+  assert.equal((await h.ask({ do: 'connect', id: '10.0.0.7', user: 'ann', name: 'Ann' })).error, null)
+  await h.network((n) => n.items.some((i) => i.machine === 'ann'), 'connected'); assert.deepEqual([h.cfg().machines[1].host, h.cfg().machines[1].name], ['ann@10.0.0.7', 'Ann']); assert.match((await h.ask({ do: 'connect', id: '10.0.0.7' })).error, /already/)
+  const ann = async (f, what) => { for (let i = 0; i < 160; i += 1) { const m = (await (await fetch(`${h.url}/api/state`)).json()).find((x) => x.id === 'ann'); if (f(m)) return m; await wait(50) } assert.fail(`never: ${what}`) }
+  await ann((m) => m?.online, 'online'); assert.equal((await h.ask({ do: 'off', id: 'ann' })).error, null); await wait(1500); await ann((m) => m.off && !m.online, 'off'); assert.equal(h.cfg().machines[1].off, true)
+  await h.ask({ do: 'on', id: 'ann' }); await ann((m) => m.online && !m.off, 'on again'); assert.equal(h.cfg().machines[1].off, undefined)
+  await h.ask({ do: 'remove', id: 'ann' }); await ann((m) => !m, 'gone'); await wait(1500); await ann((m) => !m, 'still gone'); assert.equal(h.cfg().machines.length, 1); assert.equal((await h.network(() => true)).items.find((i) => i.name === 'Mac').machine, null)
+})
+test('a hub over sample data changes nothing', async (t) => {
+  const h = await start(t, 'say(HELLO)', { sample: true }); for (const d of ['connect', 'off', 'remove', 'hub']) assert.match((await h.ask({ do: d, id: 'm' })).error, /sample/)
+})
+test('a hub that is stopping takes no new work', { skip: process.platform === 'win32' }, async (t) => {
+  const h = await start(t, "say(HELLO);process.on('SIGTERM',()=>{});setInterval(()=>say({type:'beat'}),100)", {}, { ssh: '#!/bin/sh\ntouch "$(dirname "$0")/ran"\nexec sleep 5\n' }); await h.until((s) => s.online, 'on') // a collector that is slow to end
+  h.child.kill('SIGTERM'); await wait(300); assert.match((await h.ask({ do: 'connect', id: 'late' })).error, /stopping/); await new Promise((r) => h.child.on('exit', r)); assert.ok(!existsSync(join(h.dir, 'ran')))
+})
+test('stopping the hub during a check ends the check too', { skip: process.platform === 'win32' }, async (t) => {
+  const h = await start(t, 'say(HELLO)', { networkCommand: [process.execPath, '-e', 'console.log("[]")'] }, { ssh: '#!/bin/sh\necho $$ > "$(dirname "$0")/ssh.pid"\nexec sleep 25\n' }), at = join(h.dir, 'ssh.pid')
+  await h.ask({ do: 'connect', id: 'slow' }); for (let i = 0; i < 100 && !(existsSync(at) && readFileSync(at, 'utf8').trim()); i += 1) await wait(50); const pid = Number(readFileSync(at, 'utf8')); process.kill(pid, 0)
+  h.child.kill('SIGTERM'); await new Promise((r) => h.child.on('exit', r)); await wait(100); assert.throws(() => process.kill(pid, 0)); assert.equal(h.cfg().machines.length, 1)
 })

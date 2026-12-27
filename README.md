@@ -32,7 +32,7 @@ agent-hub
 
 You can close the terminal: the hub goes on until `agent-hub quit` or a restart of the computer. To start it at every login on a Mac: `agent-hub service install`. The page is also at http://localhost:4780, on that computer only.
 
-Next steps, both optional: [start agents from the page](#starting-tasks) and [add your other computers](#more-computers).
+Next steps, both optional: [start agents from the page](#starting-tasks) and [connect your other computers](#computers).
 
 To look at it first with sample data: `AGENT_HUB_CONFIG=examples/demo.json npm start`, then open http://localhost:4781. Ctrl+C ends it.
 
@@ -40,9 +40,11 @@ To look at it first with sample data: `AGENT_HUB_CONFIG=examples/demo.json npm s
 
 **How does it start?** `agent-hub` starts the hub in the background and opens the board. Closing the board or the terminal stops nothing; `agent-hub quit` does.
 
-**How do computers connect?** One computer runs the hub and reaches the others over SSH. Each needs this folder, Node and git. Add one with `agent-hub add <ssh host>` (see [More computers](#more-computers)). When one drops off, its cards are marked as old and the hub keeps trying to reach it.
+**How do computers connect?** One computer runs the hub and reaches the others over SSH. Each needs this folder, Node and git. The Computers section lists the ones it finds; choose one and press Connect (see [Computers](#computers)). When one drops off, its cards are marked as old and the hub keeps trying to reach it.
 
 **How many computers and sessions can it handle?** There is no set limit on either. It has been used with a few computers so far, not with dozens. Tasks started from the hub are limited to 3 at once on each computer; change that with `maxTasks`. Your agents' own plans limit them too.
+
+**Can I run more than one?** Yes. Separate hubs on one computer or network each have their own computers and page (see [Separate hubs](#separate-hubs)).
 
 **Are sessions added by themselves?** Yes. Claude Code, Codex and Mistral Vibe write each session to files on their computer. Agent Hub reads those every few seconds, so a new session appears without any setup.
 
@@ -71,8 +73,9 @@ To remove it:
 
 1. `agent-hub service remove` if it starts at login, then `agent-hub quit`
 2. Move `~/Applications/Agent Hub.app` to the Trash, and uninstall "Agent Hub" on the Extensions page of VS Code or Cursor
-3. `npm rm -g agent-hub`, then delete the folder
-4. Delete `~/.agent-hub`. It holds the tasks you started and their answers, so look first whether you want to keep any
+3. Do the same for each separate hub: `agent-hub hubs` lists them
+4. `npm rm -g agent-hub`, then delete the folder
+5. Delete `~/.agent-hub`. It holds the tasks you started and their answers, so look first whether you want to keep any
 
 ## What it is made of
 
@@ -93,6 +96,8 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 | `agent-hub run claude "explain this project"` | Starts a task in this folder. It may only read, unless you add `--edit` |
 | `agent-hub run laptop codex "fix the tests" --in my-app --edit` | The same on another computer, in a project there |
 | `agent-hub add <ssh host>` | Checks another computer and adds it |
+| `agent-hub --hub work` | A separate hub called "work". Every command here takes `--hub` |
+| `agent-hub hubs` | The hubs on this computer |
 | `agent-hub doctor` | Says what does not work and how to put it right: Node, git, sign-ins, connections |
 | `agent-hub quit` | Stops the hub. Running tasks go on |
 | `agent-hub service install` | Starts the hub at login (macOS); `remove` undoes it |
@@ -101,7 +106,7 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 
 ## What it shows
 
-A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has Agents, Insights, Code base, Apps (your projects) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
+A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has Agents, [Computers](#computers), [Network](#network), Insights, Code base, Apps (your projects) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
 
 | Cards | Source |
 |---|---|
@@ -121,6 +126,7 @@ While something is read for the first time after the hub started, its column say
 | Sessions | The agents' own session files, above | Every few seconds |
 | Git work | Every git repository and worktree in your project folders. Each one gets a `git status`, one after the other so the computer stays quick. The first round takes a minute or more when you have many or large projects | A project an agent is working in: about every half minute. The others: every 10 to 30 minutes |
 | Docs | The newest Markdown files in the same project folders | About every minute |
+| Health | The system's own figures for processor, memory, disk and battery | Every 10 seconds |
 
 The project folders are `~/Documents`, `~/Projects`, `~/Developer`, `~/code` and `~/src`, two levels down. Choose others with `roots` in `collector.json`.
 
@@ -157,11 +163,48 @@ Off until you set `"allowStart": true` in `collector.json` on a computer. Each c
 - What you asked, the answers and the agent's output (up to 100 MB a turn) are kept in `~/.agent-hub/tasks`, readable only by you, until you delete them. The page shows a task's last 6 turns.
 - The page has no login. With this on, **any program or user on the hub's computer can start agents as you**. Leave it off on a shared computer.
 
-## More computers
+## Computers
 
-Put this folder on each computer, then run `agent-hub add <ssh host>` on the one that shows the page. The hub connects out over SSH, so key login must already work: `ssh <host> true` should finish without a question.
+A board of its own, with a card for each computer:
+
+![The computers board with sample data: found, needs setup, connected with their health, and disconnected](docs/computers.png)
+
+| Column | What is in it |
+|---|---|
+| Found | Computers on your network or in your SSH settings that this hub does not have yet |
+| Needs setup | You tried to connect it and something is missing. The card says what to do, with the command to copy |
+| Connected | The hub sees its work now. The card shows its health: processor, memory, disk, battery, how long it has been on, the agents at work, and what needs a look, such as a disk that is nearly full or an older Agent Hub |
+| Disconnected | It is offline, or you switched it off here. The hub keeps trying the ones that are offline |
+
+The first time a hub starts, it looks for computers by itself. This is a quiet look: it asks devices to announce themselves (Bonjour, as Macs and printers do all the time) and reads your SSH settings file (without running anything in it), known hosts and the addresses this computer has already talked to. It logs in nowhere. **Look for computers** does it again, and `"search": false` in `machines.json` stops it from happening by itself.
+
+**To connect one:** choose its card and press **Connect**. The hub logs in over SSH with your key, looks for Node and this folder, and adds the computer when all is there. Nothing is installed or changed on it. It needs:
+
+1. Remote login turned on (on a Mac: System Settings, General, Sharing, Remote Login)
+2. Key login that works: `ssh <host> true` finishes without a question
+3. Node 20 or later, git, and this folder
+
+In a terminal the same is `agent-hub add <ssh host>`. A Windows computer can only be added that way, with `--command`.
 
 By hand: copy `machines.example.json` to `machines.json` and add the others. `command` needs the full path to Node, because SSH does not load your shell profile.
+
+### Network
+
+Lists everything found on your network: computers, printers, phones, TVs and what cannot be told. **Scan the network** finds more than the quiet look: it tries every address of this computer's own private networks, and a few well-known ports on each device that is there. It never starts by itself. On a network at work, ask first: a scan can set off alarms.
+
+It takes about ten seconds for a thousand addresses. On a network with more than 1,022, only the 254 around this computer are tried. "Looks like" is a guess from what a device offers. What was found stays in `~/.agent-hub/network.json`, readable only by you.
+
+### Separate hubs
+
+Several hubs can run on one computer, each with its own computers, settings, page, log and window. For example, one for two computers at work and another for the rest:
+
+```
+agent-hub --hub work
+```
+
+This makes the hub "work" the first time and opens it. It starts empty: choose its computers in its Computers section. `--hub work` goes with every command, such as `agent-hub --hub work status` or `agent-hub --hub work service install`. The button **Separate hubs** under Computers lists, starts and makes them too, and `agent-hub hubs` shows them in the terminal.
+
+Hubs on different computers on one network know nothing of each other either. A computer that is in two hubs shows its sessions in both, so put each in one. To remove a hub: `agent-hub --hub work quit` (and `service remove`, if it starts at login), then delete `~/.agent-hub/hubs/work`.
 
 ## Settings
 
@@ -172,7 +215,7 @@ By hand: copy `machines.example.json` to `machines.json` and add the others. `co
 - `roots`: folders to scan for git repositories, up to two levels down
 - `work`: a command that prints your orders, lanes and blockers as JSON (see `examples/work-plugin.mjs`), run every 3 minutes. Computers whose plug-in gives the same `queue` name share one list
 
-`machines.json`, on the hub: `port`, `machines` (`type` is `local`, `ssh`, or `command` with a list that starts a collector some other way), `quietMinutes`, `alerts` and `alertCommand` (see Stuck agents), and `runUrl`, the address behind the "Run an agent" link. For full terminals and more kinds of agent, [Codeman](https://github.com/Ark0N/Codeman) can sit beside the hub.
+`machines.json`, on the hub (a separate hub has its own in `~/.agent-hub/hubs/<name>`): `port`, `machines` (`type` is `local`, `ssh`, or `command` with a list that starts a collector some other way), `quietMinutes`, `alerts` and `alertCommand` (see Stuck agents), `search` (see Computers), `networkCommand`, a command of your own that prints what is on your network in place of the hub's own search (see `examples/demo.mjs`), and `runUrl`, the address behind the "Run an agent" link. For full terminals and more kinds of agent, [Codeman](https://github.com/Ark0N/Codeman) can sit beside the hub.
 
 ## What to trust
 
@@ -186,6 +229,7 @@ By hand: copy `machines.example.json` to `machines.json` and add the others. `co
 
 - The page answers only on the computer running the hub. It has no login, so do not expose the port. Other programs and users on that computer can read it.
 - The page shows the last message of each session. That text travels only over your own SSH connections.
+- The hub looks at the network only as described under [Computers](#computers) and [Network](#network). What it finds stays on this computer.
 - The collectors only read, apart from the tasks you start, and do not open key or login files. Git runs with optional locks, hooks, file monitors, network access and a repository's own filter commands turned off (Git LFS stays on, unless the repository adds commands to it).
 - `machines.json` and `collector.json` name commands that run as you. Your work plug-in is your own code: Agent Hub cannot limit what it does.
 

@@ -4,11 +4,12 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { AGENTS, cards, checkoutOf, count, data, folder, fresh, places, same, sessions, writersIn } from '../hub/cards.mjs'
-import { VERSION, changeSettings, collector, settings, sshArgs, top } from '../hub/config.mjs'
+import { clean, enlist, examine, isHost, prepare } from '../hub/computers.mjs'
+import { VERSION, agentHub as called, hubDir, isName, makeHub, namedHubs, settings, top } from '../hub/config.mjs'
 import { run } from '../collector/util.mjs'
 import { buildMac } from '../windows/app.mjs'
 import { EDITORS, findEditor, installIn, openIn } from '../windows/editor.mjs'
@@ -27,6 +28,8 @@ const HELP = `agent-hub ${VERSION}: see and run your coding agents on all your c
         --command <command>    how to start its collector, if it is not found (Windows)
   agent-hub doctor                            Say what does not work and how to put it right
   agent-hub quit                              Stop the hub. Running tasks go on
+  agent-hub --hub <name> [any of these]       A separate hub with its own computers and page. Made the first time you open it
+  agent-hub hubs                              The hubs on this computer
   agent-hub service install|remove|status     Start the hub at login (macOS)
 
 The task can also come from another command: git diff | agent-hub run claude -
@@ -35,12 +38,24 @@ agent-hub --no-open starts the hub and opens nothing`
 class Stop extends Error {} // the person's to fix: shown without a stack
 const fail = (text) => { throw new Stop(text) }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms)), win = process.platform === 'win32'
-/** Text from a session or another computer, without the characters that can steer a terminal. */
-const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim()
 const cleanLines = (s) => String(s ?? '').split(/\r?\n/).map((l) => l.replace(/\t/g, '  ').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '')).join('\n')
 const say = (...x) => console.log(...x)
-const { cfg, port, path: cfgPath } = (() => { try { return settings() } catch (e) { console.error(e.message); process.exit(1) } })()
-const base = `http://127.0.0.1:${port}`, shown = `http://localhost:${port}`, log = join(homedir(), '.agent-hub', 'hub.log')
+// Which hub is meant comes first: everything below is about that one.
+const argv = process.argv.slice(2), which = argv.findIndex((a) => a === '--hub' || a.startsWith('--hub='))
+if (which >= 0) {
+  const name = argv[which] === '--hub' ? argv[which + 1] : argv[which].slice(6); argv.splice(which, argv[which] === '--hub' ? 2 : 1)
+  if (!name || !isName(name)) { console.error('Use: agent-hub --hub <name>, with small letters, digits and "-"'); process.exit(1) }
+  process.env.AGENT_HUB_NAME = name; delete process.env.AGENT_HUB_CONFIG; delete process.env.AGENT_HUB_PORT
+}
+const { values: opt, positionals: [cmd = 'open', ...rest] } = (() => { try { return parseArgs({ args: argv, allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, 'no-open': { type: 'boolean' }, in: { type: 'string' }, edit: { type: 'boolean' }, anyway: { type: 'boolean' }, wait: { type: 'boolean' }, name: { type: 'string' }, at: { type: 'string' }, command: { type: 'string' } } }) } catch (e) { console.error(e.message); process.exit(1) } })()
+const { cfg, port, path: cfgPath, name: hubIs } = await (async () => {
+  try {
+    const name = process.env.AGENT_HUB_NAME
+    if (name && !opt.help && !opt.version && ['open', 'app', 'vscode', 'cursor', 'chrome', 'add'].includes(cmd) && isName(name) && await makeHub(name)) console.log(`A separate hub "${name}" was made. It has no computers yet: add them under Computers`)
+    return settings()
+  } catch (e) { console.error(`${e.message}${/no hub called/.test(e.message) ? `. The hubs here: ${['the main one', ...namedHubs().map((h) => h.name)].join(', ')}` : ''}`); process.exit(1) }
+})()
+const base = `http://127.0.0.1:${port}`, shown = `http://localhost:${port}`, log = join(hubDir(), 'hub.log'), agentHub = called()
 
 /** This folder's hub on this port: its own description, null when nothing answers, or false when something else does. */
 async function hub() {
@@ -53,9 +68,9 @@ async function start() {
   const now = await hub()
   if (now === false) fail(OTHER)
   if (now) return now
-  mkdirSync(join(homedir(), '.agent-hub'), { recursive: true, mode: 0o700 })
+  mkdirSync(hubDir(), { recursive: true, mode: 0o700 })
   try { renameSync(log, `${log}.old`) } catch { /* the first start */ } // says why the last one ended
-  const out = openSync(log, 'w', 0o600), env = { ...process.env }; delete env.XPC_SERVICE_NAME
+  const out = openSync(log, 'w', 0o600), env = { ...process.env }; delete env.XPC_SERVICE_NAME; delete env.AGENT_HUB_CHILD // the hub is nobody's child
   for (const k of ['AGENT_HUB_CONFIG', 'AGENT_HUB_COLLECTOR']) if (env[k]) env[k] = resolve(env[k]) // it runs from another folder
   let ended = false
   const child = spawn(process.execPath, [join(top, 'hub', 'server.mjs')], { cwd: homedir(), env, detached: true, windowsHide: true, stdio: ['ignore', out, out] })
@@ -74,7 +89,7 @@ async function restart(h) {
   await end(h)
   if (!h.atLogin) return start()
   for (let i = 0; i < 150; i += 1) { const n = await hub(); if (n) return n; await wait(200) } // macOS starts it again
-  return fail('macOS has not started the hub again. Try: agent-hub service install')
+  return fail(`macOS has not started the hub again. Try: ${agentHub} service install`)
 }
 const machines = async () => (await fetch(`${base}/api/state`, { signal: AbortSignal.timeout(10000) })).json()
 /** Starts a program that goes on by itself. False when it could not be started, or gave up within three seconds. */
@@ -89,16 +104,16 @@ async function openEditor(id) {
   const r = await installIn(id)
   if (r.error) fail(r.error)
   if (r.fresh) say(`${EDITORS[id].name} now has Agent Hub: click "Agent Hub" in the bar at the bottom of its window at any time. After an update, a window that was open needs "Reload Window" once`)
-  const o = await openIn(id)
+  const o = await openIn(id, hubIs)
   if (!o.ok) fail(`${EDITORS[id].name} did not open it: ${clean(o.err)}. Click "Agent Hub" in the bar at the bottom of its window`)
 }
 /** The ways to see the hub: [name, open]. */
 const WAYS = {
   app: ['its own window', async () => {
     if (mac) {
-      if (!existsSync(join(homedir(), 'Applications', 'Agent Hub.app'))) say('Building the window. This happens once')
+      if (!existsSync(join(homedir(), 'Applications', `Agent Hub${hubIs ? ` ${hubIs}` : ''}.app`))) say('Building the window. This happens once')
       const b = await buildMac(); if (b.error) fail(b.error)
-      if (b.fresh) say(`Agent Hub is now an app too: ${b.path}`)
+      if (b.fresh) say(`${hubIs ? 'This hub' : 'Agent Hub'} is now an app too: ${b.path}`)
       const o = await run('open', [b.path], { timeout: 20000 }); if (!o.ok) fail(`It could not be opened: ${clean(o.err)}`)
     } else if (!await firstOf(...(win ? winApps.map((p) => [p, [`--app=${shown}`]]) : ['google-chrome', 'chromium', 'chromium-browser', 'microsoft-edge'].map((c) => [c, [`--app=${shown}`]])))) fail('No browser that can show a window of its own was found. Try: agent-hub chrome')
   }],
@@ -109,7 +124,7 @@ const WAYS = {
     else if (!await firstOf(...(win ? [['cmd', ['/d', '/c', 'start', '', shown]]] : [['google-chrome', [shown]], ['xdg-open', [shown]]]))) fail(`No browser could be opened. The address is ${shown}`)
   }],
 }
-const choice = join(homedir(), '.agent-hub', 'window')
+const choice = join(hubDir(), 'window')
 async function openHub(way, opt) {
   await start(); say(`Agent Hub is running: ${shown}`)
   if (opt['no-open']) return
@@ -124,15 +139,15 @@ async function openHub(way, opt) {
     if (!way) fail(`Nothing was chosen. You can also say it directly: agent-hub ${names.join(', agent-hub ')}`)
   }
   await WAYS[way][1]()
-  mkdirSync(join(homedir(), '.agent-hub'), { recursive: true, mode: 0o700 }); writeFileSync(choice, way, { mode: 0o600 }) // only a way that worked is remembered
+  mkdirSync(hubDir(), { recursive: true, mode: 0o700 }); writeFileSync(choice, way, { mode: 0o600 }) // only a way that worked is remembered
 }
 
 function statusText(all) {
-  const list = cards(all), out = [`Agent Hub  ${shown}`, ''], wide = Math.max(...all.map((m) => clean(m.name).length))
+  const list = cards(all), out = [`Agent Hub${hubIs ? ` ${hubIs}` : ''}  ${shown}`, '', ...(all.length ? [] : ['No computers yet'])], wide = Math.max(...all.map((m) => clean(m.name).length))
   for (const m of all) {
     const open = AGENTS.flatMap((s) => sessions(m, s).filter((x) => !['done', 'stopped', 'failed'].includes(x.state)).map((x) => (s === 'tasks' ? x.session || x.id : x.id) + x.agent))
     const unread = m.online && !m.sources.claude
-    out.push(`${clean(m.name).padEnd(wide)}  ${m.online ? unread ? 'online   first reading under way' : `online   ${count(new Set(open).size, 'open session', 'open sessions')}` : `offline  ${clean(m.error || 'not connected yet')}`}`)
+    out.push(`${clean(m.name).padEnd(wide)}  ${m.online ? unread ? 'online   first reading under way' : `online   ${count(new Set(open).size, 'open session', 'open sessions')}` : `${m.off ? 'off      disconnected here' : `offline  ${clean(m.error || 'not connected yet')}`}`}`)
   }
   const block = (title, some, max = 12) => {
     out.push('', `${title} (${some.length})`)
@@ -148,7 +163,7 @@ function statusText(all) {
 async function status(opt) {
   const h = await hub()
   if (h === false) fail(OTHER)
-  if (!h) fail('The hub is not running. Start it with: agent-hub')
+  if (!h) fail(`The hub is not running. Start it with: ${agentHub}`)
   const all = await machines()
   say(opt.json ? JSON.stringify({ computers: all.map((m) => ({ id: m.id, name: m.name, online: m.online, error: m.error })), cards: cards(all) }, null, 2) : statusText(all))
 }
@@ -185,7 +200,7 @@ async function runTask(pos, opt) {
   let m, told = false
   for (const until = Date.now() + 120000; ;) {
     m = await find()
-    if (!m) fail(`The running hub does not know ${clean(entry.name || entry.id)} yet. Restart it: agent-hub quit, then agent-hub`)
+    if (!m) fail(`The running hub does not know ${clean(entry.name || entry.id)} yet. Restart it: ${agentHub} quit, then ${agentHub}`)
     if (m.online && !m.canStart) fail(`Starting tasks is off on ${clean(m.name)}. Set "allowStart": true in collector.json there, then restart the hub`)
     if (m.online && (m.reads?.length ? [...AGENTS, 'git'].filter((s) => m.reads.includes(s)) : ['tasks', 'claude', 'codex', 'git']).every((s) => m.sources[s])) break
     if (Date.now() > until) fail(m.online ? 'The first reading of the projects is still under way. Try again in a minute' : `${clean(m.name)} is offline: ${clean(m.error)}`)
@@ -214,25 +229,6 @@ async function runTask(pos, opt) {
   }
 }
 
-const quote = (s) => /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`
-const HINTS = [
-  [/Permission denied/i, (h) => `Its SSH login needs a key. On this computer: ssh-copy-id ${h}`],
-  [/Host key verification failed/i, (h) => `This computer has not met it yet. Run "ssh ${h}" once, compare the fingerprint, and accept it`],
-  [/Could not resolve|not known|No such host/i, () => 'Its name was not found. Check the name in ~/.ssh/config, or use its address'],
-  [/refused/i, () => 'It does not accept SSH. On a Mac: System Settings, General, Sharing, Remote Login'],
-  [/timed out|no answer in|No route|unreachable/i, () => 'It does not answer. Is it awake and on the same network?'],
-]
-const hint = (err, host) => HINTS.find(([re]) => re.test(err))?.[1](quote(host || ''))
-/** Asks a computer's collector about itself: { report } or { error }. */
-async function examine(m) {
-  const r = await run(...collector(m, '--doctor'), { timeout: 45000 })
-  for (const l of r.out.split('\n')) {
-    let d; try { d = JSON.parse(l) } catch { continue }
-    if (d?.type === 'doctor' && Array.isArray(d.agents) && Array.isArray(d.problems)) return { report: d }
-    if (d?.type === 'hello') return { error: 'It has an older version of Agent Hub. Copy this folder to it again' }
-  }
-  return { error: clean(r.err || 'It gave no answer that could be read'), hint: hint(r.err, m.host) }
-}
 function reportLines(name, { report: d, error, hint: h }) {
   if (!d) return { bad: 1, lines: [`!!  ${name}: ${error}`, ...(h ? [`    ${h}`] : [])] }
   const problems = d.problems.map(clean), out = d.agents.filter((a) => a.signedIn === false).map((a) => clean(a.name))
@@ -246,10 +242,12 @@ async function doctor() {
   line(Number(process.versions.node.split('.')[0]) >= 20, `Node ${process.versions.node} on this computer`, Number(process.versions.node.split('.')[0]) >= 20 ? '' : 'Agent Hub needs Node 20 or later')
   const h = await hub()
   if (h === false) line(false, OTHER)
-  else if (!h) line(false, 'The hub is not running', 'Start it with: agent-hub')
-  else line(h.version === VERSION, `The hub is running (${h.version})`, h.version === VERSION ? '' : `Its files are now version ${VERSION}. Restart it: agent-hub quit, then agent-hub`)
-  for (const r of await Promise.all(cfg.machines.map(async (m) => reportLines(clean(m.name || m.id), await examine(m))))) { bad += r.bad; for (const l of r.lines) say(l) }
+  else if (!h) line(false, 'The hub is not running', `Start it with: ${agentHub}`)
+  else line(h.version === VERSION, `The hub is running (${h.version})`, h.version === VERSION ? '' : `Its files are now version ${VERSION}. Restart it: ${agentHub} quit, then ${agentHub}`)
+  for (const r of await Promise.all(cfg.machines.filter((m) => !m.off).map(async (m) => reportLines(clean(m.name || m.id), await examine(m))))) { bad += r.bad; for (const l of r.lines) say(l) }
+  if (!cfg.machines.length) line(false, 'This hub has no computers yet', 'Add one on the page under Computers, or with: ' + `${agentHub} add <ssh host>`)
   if (h) for (const m of await machines()) {
+    if (m.off) { say(`    ${clean(m.name)} is disconnected in this hub, as you chose`); continue }
     if (!m.online) line(false, `The hub is not connected to ${clean(m.name)}: ${clean(m.error || 'still trying')}`)
     for (const [k, s] of Object.entries(m.sources)) { if (s.error) line(false, `${clean(m.name)}, ${k}: ${clean(s.error)}`); for (const p of (data(m, k)?.problems || []).slice(0, 5)) line(false, `${clean(m.name)}, ${k}: ${clean(p)}`) }
   }
@@ -257,51 +255,39 @@ async function doctor() {
   if (bad) process.exitCode = 1
 }
 
-/** A shell script that finds Node and this folder on another Mac or Linux computer. */
-function probe(at) {
-  const mine = relative(homedir(), top), own = mine && !mine.startsWith('..') ? mine : null
-  const inHome = (p) => `"$HOME"/${quote(p)}`, place = (p) => p.startsWith('~/') ? inHome(p.slice(2)) : quote(p)
-  const dirs = at ? [place(at)] : [...(own ? [inHome(own)] : []), ...['agent-hub', 'Projects/agent-hub', 'Documents/Projects/agent-hub'].map(inHome)]
-  return `for n in "$(command -v node)" /usr/local/bin/node /opt/homebrew/bin/node "$HOME/.local/bin/node" "$HOME/.volta/bin/node" "$HOME"/.nvm/versions/node/*/bin/node; do [ -x "$n" ] && "$n" -e 'process.exit(parseInt(process.versions.node)>=20?0:1)' </dev/null && { echo "NODE=$n"; break; }; done; `
-    + `for d in ${dirs.join(' ')}; do [ -f "$d/collector/collect.mjs" ] && { echo "HUB=$d"; break; }; done; echo REACHED`
-}
 async function add(host, opt) {
-  if (!host || !/^[\w.@:%[\]-]+$/.test(host) || host.startsWith('-')) fail('Use: agent-hub add <ssh host>, for one: agent-hub add my-laptop')
+  if (!isHost(host)) fail('Use: agent-hub add <ssh host>, for one: agent-hub add my-laptop')
   if (cfg.machines.some((m) => m.host === host)) fail(`${host} is already one of the hub's computers`)
-  const name = opt.name || host.replace(/^.*@/, ''), slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'computer'
+  const name = opt.name || host.replace(/^.*@/, '')
   let command = opt.command
   if (!command) {
     say(`Looking on ${host}`)
-    const r = await run('ssh', sshArgs(host, `sh -c ${quote(probe(opt.at))}`), { timeout: 30000 })
-    const got = (k) => new RegExp(`^${k}=(.+)$`, 'm').exec(r.out)?.[1].trim()
-    if (!/^REACHED/m.test(r.out)) fail(`${host} could not be used: ${clean(r.err || 'it did not run the check')}\n${hint(r.err, host) || 'On Windows, say how its collector starts: --command "node C:\\path\\to\\agent-hub\\collector\\collect.mjs"'}`)
-    if (!got('NODE')) fail(`${host} was reached, but Node 20 or later was not found on it. Install it from nodejs.org, then try again`)
-    if (!got('HUB')) {
-      const own = relative(homedir(), top), to = own.startsWith('..') ? 'agent-hub' : own
-      fail(`${host} was reached, but Agent Hub is not on it. Copy it there, then try again:\n  ssh ${host} mkdir -p ${quote(quote(to))} && rsync -a --exclude .git --exclude local --exclude machines.json --exclude collector.json --exclude hub.log ${quote(`${top.replace(/\/$/, '')}/`)} ${host}:${quote(to)}/\nIf it is there already, say where: --at <folder>`)
-    }
-    command = `${quote(got('NODE'))} ${quote(`${got('HUB')}/collector/collect.mjs`)}`
+    const p = await prepare(host, opt.at)
+    if (p.problem) fail(`${host}: ${p.problem}\n${p.todo}${p.run && !p.todo.includes(p.run) ? `\n  ${p.run}` : ''}`)
+    command = p.command
   }
-  const m = { id: slug, name, type: 'ssh', host, command }, seen = await examine(m)
+  const m = { name, type: 'ssh', host, command }, seen = await examine(m)
   for (const l of reportLines(name, seen).lines) say(l)
   if (!seen.report) fail('It was not added')
-  try {
-    changeSettings((now) => { // as it is now: the check took a while
-      if (now.machines.some((x) => x.host === host)) fail(`${host} was added meanwhile`)
-      for (let n = 2; now.machines.some((x) => x.id === m.id); n += 1) m.id = `${slug}-${n}`
-      return { ...now, machines: [...now.machines, m] }
-    })
-  } catch (e) { fail(e.message) }
+  try { enlist(m) } catch (e) { fail(e.message) }
   const h = await hub()
   if (h) await restart(h)
-  say(`${name} was added. ${h ? 'The hub has restarted and is connecting to it.' : 'Start the hub with: agent-hub'}`)
+  say(`${name} was added. ${h ? 'The hub has restarted and is connecting to it.' : `Start the hub with: ${agentHub}`}`)
   if (!seen.report.canStart) say('It can be watched. To start tasks there too, set "allowStart": true in collector.json on it, then restart the hub')
+}
+async function listHubs() {
+  const all = [{ name: '', port: null }, ...namedHubs()], wide = Math.max(9, ...all.map((h) => h.name.length))
+  for (const h of all) {
+    let s; try { s = settings(h.name) } catch (e) { say(`${(h.name || 'main hub').padEnd(wide)}  ${clean(e.message)}`); continue }
+    let up = false; try { const o = await (await fetch(`http://127.0.0.1:${s.port}/config`, { signal: AbortSignal.timeout(2000) })).json(); up = o.app === 'agent-hub' && o.settings === s.path } catch { /* not running */ }
+    say(`${(h.name || 'main hub').padEnd(wide)}  ${up ? `running      http://localhost:${s.port}` : 'not running'}  ${s.cfg.machines.map((m) => clean(m.name || m.id)).join(', ') || 'no computers yet'}`)
+  }
 }
 async function quit() {
   const h = await hub()
   if (h === false) fail(OTHER)
   if (!h) { say('The hub is not running'); return }
-  if (h.atLogin) fail('macOS keeps this hub running. To stop it: agent-hub service remove')
+  if (h.atLogin) fail(`macOS keeps this hub running. To stop it: ${agentHub} service remove`)
   await end(h); say('The hub has stopped. Tasks that were running go on')
 }
 async function service(what) {
@@ -313,11 +299,6 @@ async function service(what) {
 }
 
 try {
-  let p
-  try {
-    p = parseArgs({ allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, 'no-open': { type: 'boolean' }, in: { type: 'string' }, edit: { type: 'boolean' }, anyway: { type: 'boolean' }, wait: { type: 'boolean' }, name: { type: 'string' }, at: { type: 'string' }, command: { type: 'string' } } })
-  } catch (e) { fail(e.message) }
-  const { values: opt, positionals: [cmd = 'open', ...rest] } = p
   // An option that does nothing here is refused, so that a misplaced one is noticed.
   const takes = { open: ['no-open'], status: ['json'], run: ['in', 'edit', 'anyway', 'wait'], add: ['name', 'at', 'command'] }[cmd] || []
   if (opt.version) say(VERSION)
@@ -333,6 +314,7 @@ try {
     else if (cmd === 'add') await add(rest[0], opt)
     else if (cmd === 'doctor') await doctor()
     else if (cmd === 'quit') await quit()
+    else if (cmd === 'hubs') await listHubs()
     else if (cmd === 'service') await service(rest[0])
     else fail(`There is no command "${clean(cmd)}". See: agent-hub help`)
   }

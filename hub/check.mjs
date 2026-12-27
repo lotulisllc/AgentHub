@@ -16,6 +16,7 @@ const problems = maybe(listOf(text)), sessions = shape({ items: listOf(session),
 const task = shape({ id: text, agent: text, cwd: text, mode: text, title: text, session: maybe(text), state: text, error: maybe(text), now: maybe(text), refused: listOf(text), last: maybe(text), at: time, repeats: maybe(num), turns: listOf(shape({ prompt: text, answer: maybe(text) })) })
 const DATA = {
   tasks: shape({ items: listOf(task), problems }), docs: shape({ items: listOf(shape({ project: text, path: text, files: listOf(shape({ name: text, at: time })) })), problems }),
+  health: shape({ system: text, hub: text, node: text, up: time, cores: num, cpu: maybe(num), memory: maybe(shape({ total: num, used: num })), disk: maybe(shape({ total: num, free: num })), battery: maybe(num) }),
   claude: sessions, codex: sessions, mistral: sessions, git: shape({ items: listOf(repo), problems }),
   work: maybe(shape({ queue: maybe(text), problems,
     orders: maybe(listOf(shape({ id: text, status: text, lane: maybe(text), title: maybe(text) }))),

@@ -65,4 +65,4 @@ export async function installIn(id) {
     return { fresh: true }
   } finally { rmSync(file, { force: true }) }
 }
-export const openIn = (id) => call(findEditor(id), ['--open-url', `${EDITORS[id].scheme}://agent-hub.agent-hub/open`], { timeout: 30000 })
+export const openIn = (id, hub = '') => call(findEditor(id), ['--open-url', `${EDITORS[id].scheme}://agent-hub.agent-hub/open${hub ? `/${hub}` : ''}`], { timeout: 30000 })

@@ -10,7 +10,7 @@ export const data = (m, s) => m.sources[s]?.data
 export const fresh = (m, s) => !!(m.online && m.sources[s]?.fresh)
 export const sessions = (m, s) => data(m, s)?.items || []
 export const CHATS = ['claude', 'codex', 'mistral'], AGENTS = ['tasks', ...CHATS] // the sources that hold agents at work
-export const NAMES = { tasks: 'tasks', claude: 'Claude sessions', codex: 'Codex sessions', mistral: 'Mistral sessions', git: 'git work', docs: 'documents', work: 'orders and lanes' }
+export const NAMES = { tasks: 'tasks', claude: 'Claude sessions', codex: 'Codex sessions', mistral: 'Mistral sessions', git: 'git work', docs: 'documents', health: 'its health', work: 'orders and lanes' }
 /** Sources a connected computer has not answered for yet. */
 export const awaited = (m) => m.online ? Object.keys(NAMES).filter((s) => !m.sources[s] && (!m.reads?.length || m.reads.includes(s))) : []
 
@@ -21,6 +21,30 @@ export function reading(all, col) {
   const names = new Set(), on = new Set()
   for (const m of all) for (const s of awaited(m)) if (!FEEDS[col] || FEEDS[col].includes(s)) { names.add(s === 'git' ? 'the git state of your projects' : NAMES[s]); on.add(m.name) }
   return names.size ? `Reading ${[...names].join(', ')} on ${[...on].join(', ')}.${names.has('the git state of your projects') ? ' The first time after a start this can take a minute or more' : ''}` : null
+}
+
+const gb = (n) => `${n < 10 * 2 ** 30 ? (n / 2 ** 30).toFixed(1).replace(/\.0$/, '') : Math.round(n / 2 ** 30)} GB`
+/** A computer's health: { meters: [[name, percent used, words]], facts, wrong }. wrong: what needs a look, in words. */
+export function health(m, version) {
+  const h = data(m, 'health'), facts = [], meters = [], wrong = []
+  if (!h) return { meters, facts, wrong: m.online && m.reads?.length && !m.reads.includes('health') ? ['It has an older Agent Hub, which does not report health. Copy the folder to it again'] : [] }
+  if (h.cpu != null) meters.push(['Processor', h.cpu, `${h.cpu}%`])
+  if (h.memory) meters.push(['Memory', Math.round(h.memory.used / h.memory.total * 100), `${gb(h.memory.used)} of ${gb(h.memory.total)}`])
+  if (h.disk) meters.push(['Disk', Math.round((1 - h.disk.free / h.disk.total) * 100), `${gb(h.disk.free)} free`])
+  if (low(h.disk)) wrong.push(`The disk is nearly full: ${gb(h.disk.free)} free. Agents stop when it is`)
+  if (h.memory && h.memory.used / h.memory.total >= 0.95) wrong.push('Its memory is nearly full')
+  if (h.battery != null) { facts.push(`battery ${h.battery}%`); if (h.battery <= 10) wrong.push(`Its battery is at ${h.battery}%`) }
+  if (version && h.hub && h.hub !== version) wrong.push(`It has Agent Hub ${h.hub}, this hub is ${version}. Update the folder there`)
+  return { meters, facts: [h.system, count(h.cores, 'core', 'cores'), h.up ? `on for ${ago(h.up).replace('now', 'less than a minute')}` : '', ...facts].filter(Boolean), wrong }
+}
+const low = (d) => d && d.free < Math.min(5 * 2 ** 30, d.total * 0.05)
+export const STATIONS = [['found', 'Found', 'On your network or in your SSH settings'], ['setup', 'Needs setup', 'Reached, or tried. Each card says what to do'], ['on', 'Connected', 'The hub sees their work now'], ['off', 'Disconnected', 'The hub\'s, but not live']]
+/** The computers, for their own board: { key, col, id, name, state, machine | item }. `net` is what the hub found. */
+export function stations(all, net) {
+  const out = all.map((m) => ({ key: `computer|${m.id}`, col: m.online ? 'on' : 'off', id: m.id, name: m.name, state: m.online ? 'connected' : m.off ? 'switched off here' : m.error ? 'offline' : 'connecting', machine: m }))
+  if (net && !all.some((m) => m.type === 'local')) out.unshift({ key: 'found|this', col: 'found', id: 'this', name: net.host, state: 'this computer', item: { id: 'this', name: net.host, host: '', kind: 'Computer', services: [], from: [], checking: false } })
+  for (const i of net?.items || []) if (!i.machine && (i.kind === 'Computer' || i.problem || i.checking)) out.push({ key: `found|${i.id}`, col: i.problem ? 'setup' : 'found', id: i.id, name: i.name || i.address || i.host, state: i.checking ? 'checking' : i.problem ? 'needs setup' : i.services.includes('Remote login (SSH)') ? 'remote login is on' : i.from.length && i.from.every((f) => f === 'SSH settings') ? 'known, not seen now' : 'found', item: i })
+  return out
 }
 
 /** Machines whose orders are shown. Machines that name the same queue hold one queue: the freshest reading of it is used. */
@@ -84,6 +108,8 @@ export function cards(all, now = Date.now()) {
   const add = (col, type, m, id, state, title, subs, at, more) => out.push({ key: `${type}|${m?.id || ''}|${id}`, col, type, machine: m?.name || null, state, title, subs: [subs].flat().filter(Boolean), at, off: false, ...more })
   const alert = (m, s, bad, source) => ({ id: bad?.[0] === 'looping' ? '' : String(s.at || ''), from: [`${m.id}|${source}`] })
   for (const m of all) {
+    if (m.off) continue // the person's own choice
+    if (low(data(m, 'health')?.disk)) add('needs', 'any', m, 'disk', 'disk full', m.name, health(m).wrong[0], null, { off: !fresh(m, 'health') })
     if (!m.online) add('needs', 'any', m, 'offline', 'offline', m.name, m.error || 'Not connected yet', m.lastSeen)
     for (const [k, v] of Object.entries(m.sources)) {
       const what = NAMES[k] || k

@@ -14,6 +14,7 @@ import { codexReader } from './sources/codex.mjs'
 import { mistralReader } from './sources/mistral.mjs'
 import { gitReader, inside } from './sources/git.mjs'
 import { docs } from './sources/docs.mjs'
+import { healthReader } from './sources/health.mjs'
 import { AGENTS } from './agents/index.mjs'
 import { inDesktop, leaveDesktop, overSsh } from './desktop.mjs'
 import { findAgents, taskList } from './tasks.mjs'
@@ -47,7 +48,7 @@ const before = new Map(), told = new Map()
 async function check(source) { if (Date.now() - (told.get(source) || 0) < 3000) return; told.set(source, Date.now()); await write({ type: 'check', source }) }
 async function tick(source, read) {
   let msg
-  try { if (cfgError && !['claude', 'codex', 'mistral', 'tasks'].includes(source)) throw new Error(cfgError); msg = { type: 'data', source, data: await read() } } catch (e) { msg = { type: 'data', source, error: String(e.message || e).slice(0, 240) } }
+  try { if (cfgError && !['claude', 'codex', 'mistral', 'tasks', 'health'].includes(source)) throw new Error(cfgError); msg = { type: 'data', source, data: await read() } } catch (e) { msg = { type: 'data', source, error: String(e.message || e).slice(0, 240) } }
   const body = JSON.stringify(msg)
   if (before.get(source) === body) return check(source)
   before.set(source, body); told.set(source, Date.now())
@@ -79,7 +80,7 @@ function docsNow() {
   return docs([...projects, ...loose.map((path) => ({ name: path.split(/[\\/]/).filter(Boolean).pop(), path }))])
 }
 const jobs = [
-  ['tasks', 1000, 20000, () => tasks.list()],
+  ['tasks', 1000, 20000, () => tasks.list()], ['health', 10000, 60000, healthReader()],
   ['claude', 1500, 20000, chat('claude', () => claude(home))],
   ['codex', 3000, 30000, chat('codex', () => codex())], ['mistral', 3000, 30000, chat('mistral', () => mistral())],
   ['git', 10000, 900000, async () => { const r = await git(); checkouts = r.items.flatMap((x) => x.trees.filter((t) => !t.error).map((t) => t.path)); projects = r.items.map((x) => ({ name: x.name, path: x.repo })); return r }],

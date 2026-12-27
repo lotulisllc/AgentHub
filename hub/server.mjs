@@ -4,16 +4,20 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { newsWatcher, tell } from './alerts.mjs'
 import { cards } from './cards.mjs'
 import { SOURCES, checked } from './check.mjs'
-import { SERVICE, VERSION, collector, settings } from './config.mjs'
+import { clean, enlist, examine, isHost, prepare } from './computers.mjs'
+import { VERSION, changeSettings, collector, isName, namedHubs, networkFile, service, settings, top } from './config.mjs'
+import { finder } from './network.mjs'
+import { run, stopAll } from '../collector/util.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-let cfg, port, cfgPath
-try { ({ cfg, port, path: cfgPath } = settings()) } catch (e) { console.error(e.message); process.exit(1) }
+let cfg, port, cfgPath, name
+try { ({ cfg, port, path: cfgPath, name } = settings()) } catch (e) { console.error(e.message); process.exit(1) }
 const quietMs = (Number(cfg.quietMinutes) > 0 ? Number(cfg.quietMinutes) : 15) * 60000 // a working agent silent for this long is shown as quiet
 const alertCommand = Array.isArray(cfg.alertCommand) && cfg.alertCommand.length ? cfg.alertCommand.map(String) : null
 const SILENT = cfg.silentMs || 20000 // no line for this long: the computer is offline
@@ -21,8 +25,10 @@ const MAX_LINE = 16 * 1024 * 1024, MAX_WAITING = 16 * 1024 * 1024
 const runUrl = /^https?:\/\//.test(cfg.runUrl || '') ? cfg.runUrl : null
 
 // Each source: { data, error, fresh, checked, limit }. fresh is false from a disconnect until that source is read again.
-const machines = new Map(cfg.machines.map((m) => [m.id, { id: m.id, name: String(m.name || m.id), online: false, lastSeen: null, error: null, host: null, agents: [], canStart: null, reads: [], quietMs, sources: {} }]))
+const blank = (m) => ({ id: m.id, name: String(m.name || m.id), type: m.type || 'local', to: m.type === 'ssh' ? m.host : null, online: false, off: m.off === true, lastSeen: null, error: null, host: null, agents: [], canStart: null, reads: [], quietMs, sources: {} })
+const machines = new Map(cfg.machines.map((m) => [m.id, blank(m)]))
 const links = new Map() // machine id -> ask(request) on its open connection
+const closers = new Map() // machine id -> ends its connection for good
 const FILES = { '/': ['index.html', 'text/html'], '/app.mjs': ['app.mjs', 'text/javascript'], '/cards.mjs': ['cards.mjs', 'text/javascript'], '/style.css': ['style.css', 'text/css'] }
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 const clients = new Set(), children = new Set()
@@ -32,15 +38,17 @@ function send(c, o) {
   c.write(`data: ${JSON.stringify(o)}\n\n`)
 }
 const push = (m) => { for (const c of clients) send(c, m) }
+const net = finder({ file: cfg.networkCommand ? null : networkFile({ path: cfgPath, name }), command: Array.isArray(cfg.networkCommand) ? cfg.networkCommand.map(String) : null, machines: () => cfg.machines, changed: () => push(network()) })
+const network = () => ({ ...net.view(), ...(cfg.sample ? { host: 'This computer' } : {}), version: VERSION, hub: name, computers: [...machines.keys()] })
 
 function connect(m, wait = 1000) {
-  if (stopping) return
   const state = machines.get(m.id)
+  if (stopping || !state || state.off) return
   const [cmd, args] = collector(m)
   const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   children.add(child)
   const read = new Set() // the sources read on this connection
-  let heard = Date.now(), errText = '', good = false, ended = false, parts = [], size = 0, limits = {}
+  let heard = Date.now(), errText = '', good = false, ended = false, again = true, parts = [], size = 0, limits = {}
   child.stdin.on('error', () => {})
   const asked = new Map() // request id -> its answer's receiver
   const ask = (o) => new Promise((resolve) => {
@@ -83,6 +91,7 @@ function connect(m, wait = 1000) {
     for (const s of Object.values(state.sources)) if (s.fresh && Date.now() - s.checked > s.limit) { s.fresh = false; changed = true }
     if (changed) push(state)
   }, Math.min(1000, SILENT / 4))
+  closers.set(m.id, () => { again = false; drop('disconnected') })
   function drop(why) { errText = why; child.kill(); setTimeout(() => { if (children.has(child)) child.kill('SIGKILL') }, 1500); end(why) }
   function end(why) {
     if (ended) return
@@ -92,13 +101,64 @@ function connect(m, wait = 1000) {
     for (const done of asked.values()) done({ error: 'The connection ended. Look whether it happened before you try again' })
     state.online = false; state.error = (errText.trim().split('\n').pop() || why || 'the connection ended').slice(0, 240)
     for (const s of Object.values(state.sources)) s.fresh = false
+    if (!again) return
     push(state)
-    setTimeout(() => connect(m, good ? 1000 : Math.min(wait * 2, 30000)), wait)
+    setTimeout(() => { if (again) connect(m, good ? 1000 : Math.min(wait * 2, 30000)) }, wait)
   }
   child.on('error', (e) => { children.delete(child); end(e.message) }).on('close', () => { children.delete(child); end() })
 }
 
-/** Starts, answers or stops a task. Only this page may ask: a browser names the page a request comes from in Origin. */
+/** Changes one computer in the settings, here and in the file. */
+function amend(id, f) { changeSettings((now) => ({ ...now, machines: now.machines.flatMap((m) => m.id === id ? f({ ...m }) : [m]) })); cfg.machines = cfg.machines.flatMap((m) => m.id === id ? f({ ...m }) : [m]) }
+function admit(entry) { cfg.machines = [...cfg.machines, entry]; machines.set(entry.id, blank(entry)); push(machines.get(entry.id)); push(network()); connect(entry) }
+/** Checks a computer that was found, and makes it one of the hub's when all is well. Otherwise its card says what to do. */
+async function take(id, { host, name: called }) {
+  net.checking(id, true)
+  try {
+    const p = await prepare(host); if (stopping) return
+    if (p.problem) { net.set(id, { problem: p.problem, todo: p.todo, run: p.run, tried: host }); return }
+    const m = { name: called, type: 'ssh', host, command: p.command }, seen = await examine(m); if (stopping) return
+    if (!seen.report) { net.set(id, { problem: seen.error, todo: seen.hint || 'Put this right on that computer, then try again', tried: host }); return }
+    const entry = enlist(m)
+    net.set(id, { tried: host }); net.met(host, net.item(id)?.address); admit(entry)
+  } catch (e) { net.set(id, { problem: String(e.message || e).slice(0, 240), todo: 'Try again', tried: host }) } finally { net.checking(id, false) }
+}
+/** The hubs on this computer, and whether each answers: [{ name, port, running, here }]. */
+async function hubs() {
+  let first = []; try { first = [{ name: '', port: settings('').port }] } catch { /* its settings are broken */ }
+  return Promise.all([...first, ...namedHubs()].map(async (h) => {
+    if (h.name === name) return { ...h, port: server.address().port, running: true, here: true }
+    let running = false; try { const o = await (await fetch(`http://127.0.0.1:${h.port}/config`, { signal: AbortSignal.timeout(1500) })).json(); running = o.app === 'agent-hub' && o.hub === h.name } catch { /* not running */ }
+    return { ...h, running, here: false }
+  }))
+}
+/** What the page may ask of the hub itself. Each throws what went wrong. */
+const HERE = {
+  look: () => { if (net.view().busy) throw new Error('It is already looking'); net.find('look') },
+  scan: () => { if (net.view().busy) throw new Error('It is already looking'); net.find('scan') },
+  connect: ({ id, user, name: called }) => {
+    if (id === 'this') { if (cfg.machines.some((m) => (m.type || 'local') === 'local')) throw new Error('This computer is already one of the hub\'s'); admit(enlist({ name: clean(called).slice(0, 60) || hostname().replace(/\..*$/, '') || 'This computer', type: 'local' })); return }
+    const found = net.item(id); let host = found?.tried || found?.host || id
+    if (user) { if (!/^[\w.-]+$/.test(user) || user.startsWith('-')) throw new Error('That user name cannot be used'); host = `${user}@${host.replace(/^.*@/, '')}` }
+    if (!isHost(host)) throw new Error('Write the name or address of a computer, such as my-laptop.local')
+    if (net.isChecking(id)) throw new Error('It is being checked already')
+    if (cfg.machines.some((m) => m.host === host) || net.view().items.some((i) => i.id === id && i.machine)) throw new Error('That is already one of the hub\'s computers')
+    if (!found) net.set(id, {})
+    take(id, { host, name: clean(called).slice(0, 60) || found?.name || host.replace(/^.*@/, '') })
+  },
+  off: ({ id }) => { const s = machines.get(id); if (!s) throw new Error('The hub does not have that computer'); amend(id, (m) => [{ ...m, off: true }]); closers.get(id)?.(); links.delete(id); Object.assign(s, { off: true, online: false, error: null, sources: {} }); push(s) },
+  on: ({ id }) => { const s = machines.get(id); if (!s?.off) throw new Error('That computer is not switched off here'); amend(id, ({ off, ...m }) => [m]); Object.assign(s, { off: false, error: null }); push(s); connect(cfg.machines.find((m) => m.id === id)) },
+  remove: ({ id }) => { if (!machines.has(id)) throw new Error('The hub does not have that computer'); amend(id, () => []); closers.get(id)?.(); links.delete(id); closers.delete(id); machines.delete(id); push(network()) },
+  hubs: async () => ({ hubs: await hubs() }),
+  hub: async ({ name: which }) => {
+    if (which && !isName(which)) throw new Error('Use small letters, digits and "-" for its name')
+    const env = { ...process.env }; for (const k of ['AGENT_HUB_CONFIG', 'AGENT_HUB_PORT', 'AGENT_HUB_NAME']) delete env[k]
+    const r = await run(process.execPath, [join(top, 'bin', 'agent-hub.mjs'), ...(which ? ['--hub', which] : []), '--no-open'], { env, timeout: 14000 })
+    if (!r.ok) throw new Error(r.err); return { hubs: await hubs() }
+  },
+}
+const CHANGES = ['connect', 'off', 'on', 'remove', 'hub'] // refused by a hub over sample data
+/** Starts, answers or stops a task, or changes the hub's computers. Only this page may ask: a browser names the page a request comes from in Origin. */
 function act(req, res) {
   const say = (code, o) => { if (!res.headersSent) res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(o)) }
   if (req.headers.origin !== `http://${req.headers.host}`) { say(403, { error: 'Only the hub\'s own page may do this' }); req.resume(); return }
@@ -106,9 +166,14 @@ function act(req, res) {
   const parts = []; let size = 0
   req.on('error', () => {}).on('data', (d) => { size += d.length; if (size > 300000) { say(413, { error: 'That text is too long' }); req.destroy() } else parts.push(d) }).on('end', () => answer().catch(() => say(500, { error: 'The hub could not do that' })))
   async function answer() {
+    if (stopping) return say(503, { error: 'The hub is stopping' })
     let b; try { b = JSON.parse(Buffer.concat(parts).toString('utf8')) } catch { return say(400, { error: 'That request could not be read' }) }
-    const keys = ['machine', 'do', 'id', 'agent', 'cwd', 'mode', 'prompt', 'anyway']
+    const keys = ['machine', 'do', 'id', 'agent', 'cwd', 'mode', 'prompt', 'anyway', 'name', 'user']
     if (!b || typeof b !== 'object' || keys.some((k) => b[k] !== undefined && typeof b[k] !== 'string')) return say(400, { error: 'That request could not be read' })
+    if (Object.hasOwn(HERE, String(b.do))) {
+      if (cfg.sample && CHANGES.includes(b.do)) return say(409, { error: 'This is sample data. Start your own hub to do this' })
+      try { return say(200, { error: null, ...await HERE[b.do]({ id: '', name: '', user: '', ...b }) }) } catch (e) { return say(409, { error: String(e.message || e).slice(0, 300) }) }
+    }
     const ask = links.get(b.machine)
     if (!ask) return say(409, { error: 'That computer is not connected now' })
     const r = await ask({ req: randomUUID(), do: b.do, id: b.id, agent: b.agent, cwd: b.cwd, mode: b.mode, prompt: b.prompt, anyway: b.anyway })
@@ -125,16 +190,18 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
     clients.add(res); res.on('close', () => clients.delete(res)).on('error', () => clients.delete(res))
     for (const m of machines.values()) send(res, m)
+    send(res, network())
     return
   }
   if (req.url === '/api/state') return json([...machines.values()])
-  if (req.url === '/config') return json({ app: 'agent-hub', version: VERSION, pid: process.pid, settings: cfgPath, atLogin: process.env.XPC_SERVICE_NAME === SERVICE, runUrl, sources: SOURCES })
+  if (req.url === '/api/network') return json(network())
+  if (req.url === '/config') return json({ app: 'agent-hub', version: VERSION, hub: name, pid: process.pid, settings: cfgPath, atLogin: process.env.XPC_SERVICE_NAME === service(), runUrl, sources: SOURCES })
   const f = Object.hasOwn(FILES, req.url) && FILES[req.url]
   if (f) { res.writeHead(200, { 'content-type': `${f[1]}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': CSP, 'referrer-policy': 'no-referrer' }).end(readFileSync(join(here, f[0]))); return }
   res.writeHead(404).end()
 })
 server.on('error', (e) => { console.error(e.message); process.exit(1) })
-server.listen(port, '127.0.0.1', () => { console.log(`Agent Hub: http://localhost:${server.address().port}`); for (const m of cfg.machines) connect(m) })
+server.listen(port, '127.0.0.1', () => { console.log(`Agent Hub: http://localhost:${server.address().port}`); for (const m of cfg.machines) connect(m); if (cfg.search !== false && (cfg.networkCommand || !net.looked())) net.find('look'); else net.locate() })
 setInterval(() => push({ beat: true }), 5000) // the page calls its data old when these stop
 const news = newsWatcher()
 setInterval(() => {
@@ -146,9 +213,10 @@ async function stop() {
   if (stopping) return
   stopping = true
   for (const c of children) { c.stdin.end(); c.kill() }
+  const others = stopAll() // a check or a look that is still going
   const until = Date.now() + 1500
   while (children.size && Date.now() < until) await new Promise((r) => setTimeout(r, 25))
-  for (const c of children) c.kill('SIGKILL')
+  await others; for (const c of children) c.kill('SIGKILL')
   process.exit(0)
 }
 process.on('SIGTERM', stop).on('SIGINT', stop).on('SIGHUP', stop)

@@ -23,14 +23,15 @@ d('claude',${busy}?[{agent:'Claude',id:'x',title:'Other \\u001b[31mwork',cwd:wor
 d('git',[{repo:work,id:'r',name:'app',branches:[],trees:[{path:work,branch:'main',changed:0,ahead:0}]}]);
 setInterval(()=>say({type:'beat'}),1000);let w='';process.stdin.on('end',()=>process.exit()).on('data',c=>{w+=c;const l=w.split('\\n');w=l.pop();for(const x of l){const m=JSON.parse(x);fs.writeFileSync(${JSON.stringify(got)},x);say({type:'reply',req:m.req,error:null});
 const bad=m.prompt==='break';d('tasks',[{id:m.id,agent:'Claude',cwd:m.cwd,mode:m.mode,title:'T',state:bad?'failed':'done',error:bad?'it broke':null,refused:[],turns:[{prompt:m.prompt,answer:'answer to '+m.prompt}],at:Date.now()}])}})`)
-  writeFileSync(cfg, JSON.stringify({ port, alerts: false, alertCommand: [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(told)},process.argv.slice(1).join('|')+'\\n')`], machines: [{ id: 'm', name: 'Mac', type: 'command', command: [process.execPath, script] }] }))
+  writeFileSync(cfg, JSON.stringify({ port, alerts: false, search: false, alertCommand: [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(told)},process.argv.slice(1).join('|')+'\\n')`], machines: [{ id: 'm', name: 'Mac', type: 'command', command: [process.execPath, script] }] }))
   const env = { ...process.env, HOME: dir, USERPROFILE: dir, AGENT_HUB_CONFIG: cfg }; delete env.AGENT_HUB_PORT
   const cli = (args, { cwd = work, input = '', more = {} } = {}) => new Promise((r) => {
     const c = spawn(process.execPath, [bin, ...args], { cwd, env: { ...env, ...more } }); let out = '', err = ''
     c.stdout.on('data', (d) => { out += d }); c.stderr.on('data', (d) => { err += d }); c.stdin.end(input); c.on('close', (code) => r({ code, out, err }))
   })
-  t.after(async () => { await cli(['quit']); await wait(100); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) })
-  return { dir, work, port, cfg, cli, told, got: () => JSON.parse(readFileSync(got, 'utf8')) }
+  const ends = [['quit']] // every hub this test starts
+  t.after(async () => { for (const e of ends) await cli(e); await wait(100); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) })
+  return { dir, work, port, cfg, cli, told, ends, got: () => JSON.parse(readFileSync(got, 'utf8')) }
 }
 test('start, status, doctor and quit', async (t) => {
   const s = await setup(t, { busy: true })
@@ -109,10 +110,11 @@ const until=async(f)=>{for(let i=0;i<200&&!f();i++)await new Promise(r=>setTimeo
 (async()=>{await open();const html=wv.html;got({type:'listen'});got({type:'config',id:1});await until(()=>sent.some(m=>m.type==='event'&&JSON.parse(m.data).online));got({type:'do',id:2,body:{do:'start',machine:'m',id:'x',agent:'Claude',cwd:'/',mode:'read',prompt:'hi'}});got({type:'other',id:3,url:'http://example.com'});
 await until(()=>sent.filter(m=>m.type==='answer').length===2);
 console.log(JSON.stringify({html,answers:sent.filter(m=>m.type==='answer'),events:sent.filter(m=>m.type==='event').length}));process.exit()})()`
-  const r = await new Promise((ok) => { const c = spawn(process.execPath, ['-e', script], { env: { ...process.env, HOME: s.dir } }); let out = '', err = ''; c.stdout.on('data', (d) => { out += d }); c.stderr.on('data', (d) => { err += d }); c.on('close', () => ok({ out, err })) })
+  const r = await new Promise((ok) => { const c = spawn(process.execPath, ['-e', script], { env: { ...process.env, HOME: s.dir, AGENT_HUB_NAME: 'other', AGENT_HUB_PORT: '1' } }); let out = '', err = ''; c.stdout.on('data', (d) => { out += d }); c.stderr.on('data', (d) => { err += d }); c.on('close', () => ok({ out, err })) })
   const o = JSON.parse(r.out || assert.fail(r.err)), by = (id) => o.answers.find((x) => x.id === id)
   assert.match(o.html, /Content-Security-Policy" content="default-src 'none'; script-src 'nonce-/); assert.match(o.html, /src="res:.*app\.mjs"/); assert.doesNotMatch(o.html, /="\/(app\.mjs|style\.css)"/)
-  assert.equal(by(1).body.app, 'agent-hub'); assert.equal(by(2).body.error, null); assert.equal(by(3), undefined); assert.ok(o.events > 0)
+  assert.equal(by(1).body.app, 'agent-hub'); assert.equal(by(1).body.hub, ''); // whatever hub the editor itself was started for
+  assert.equal(by(2).body.error, null); assert.equal(by(3), undefined); assert.ok(o.events > 0)
 })
 test('the Mac app is built once, and again only when it changed', { skip: process.platform !== 'darwin' || spawnSync('xcrun', ['--find', 'swiftc']).status !== 0 }, async (t) => {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-hub-app-'))); t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -129,10 +131,27 @@ test('add checks a computer over ssh, saves it and restarts the hub', { skip: pr
   writeFileSync(join(hub, 'collector/collect.mjs'), readFileSync(join(s.dir, 'collector.cjs'), 'utf8').replace("const fs=require('fs'),", "import fs from 'fs';const "))
   const more = { PATH: `${tools}${delimiter}${process.env.PATH}` }, before = readFileSync(s.cfg, 'utf8')
   assert.match((await s.cli(['add', 'locked'], { more })).err, /ssh-copy-id locked/)
-  assert.match((await s.cli(['add', 'air'], { more })).err, /not on it. Copy it there/); assert.match((await s.cli(['add', '-oProxyCommand=x'], { more })).err, /no meaning|Unknown option/); assert.equal(readFileSync(s.cfg, 'utf8'), before)
+  const far = await s.cli(['--hub', 'far', '--name', 'Office', 'add', 'air'], { more }); assert.match(far.err, /agent-hub --hub far add air --at/)
+  assert.match((await s.cli(['add', 'air'], { more })).err, /not on it\nCopy it there/); assert.match((await s.cli(['add', '-oProxyCommand=x'], { more })).err, /no meaning|Unknown option/); assert.equal(readFileSync(s.cfg, 'utf8'), before)
   await Promise.all(['one', 'two'].map((h) => s.cli(['add', h, '--at', hub], { more }))); let all = JSON.parse(readFileSync(s.cfg, 'utf8')); assert.ok(all.machines.length >= 2 && all.machines.length <= 3); assert.ok(!existsSync(`${s.cfg}.new`)); writeFileSync(s.cfg, before)
   await s.cli(['--no-open'], { more }); const a = await s.cli(['add', 'me@air', '--name', 'My Air', '--at', hub], { more }); assert.equal(a.code, 0, a.err)
   const m = JSON.parse(readFileSync(s.cfg, 'utf8')).machines; assert.deepEqual([m.length, m[1].id, m[1].host], [2, 'my-air', 'me@air'])
   let st; for (let i = 0; i < 50; i += 1) { st = await s.cli(['status'], { more }); if (/My Air +online/.test(st.out)) break; await wait(100) } assert.match(st.out, /My Air +online/)
   assert.match((await s.cli(['add', 'me@air'], { more })).err, /already/)
+})
+test('a separate hub has its own computers, page and log, and stops alone', async (t) => {
+  const s = await setup(t); await s.cli(['--no-open']); const main = await s.cli(['status', '--json']), at = join(s.dir, '.agent-hub/hubs/work'); assert.equal(main.code, 0)
+  const typo = await s.cli(['--hub', 'work', 'status']); assert.equal(typo.code, 1); assert.match(typo.err, /no hub called "work"/); assert.ok(!existsSync(at)) // looking makes nothing
+  for (const bad of ['../x', 'A b', '-x']) assert.match((await s.cli(['--hub', bad])).err, /small letters/)
+  s.ends.push(['--hub', 'work', 'quit'])
+  const made = await s.cli(['--hub', 'work', '--no-open']); assert.equal(made.code, 0, made.err); assert.match(made.out, /was made/); const port = Number(/localhost:(\d+)/.exec(made.out)[1]); assert.notEqual(port, s.port)
+  const conf = await (await fetch(`http://127.0.0.1:${port}/config`)).json(); assert.equal(conf.hub, 'work'); assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/api/state`)).json(), []); assert.ok(existsSync(join(at, 'hub.log')))
+  assert.doesNotMatch((await s.cli(['--hub=work', '--no-open'])).out, /was made/); assert.match((await s.cli(['--hub', 'work', 'status'])).out, /No computers yet/)
+  const list = await s.cli(['hubs']); assert.match(list.out, new RegExp(`main hub +running +http://localhost:${s.port} +Mac`)); assert.match(list.out, new RegExp(`work +running +http://localhost:${port} +no computers yet`))
+  const base = `http://127.0.0.1:${s.port}`, ask = async (b) => (await fetch(`${base}/api/do`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(b) })).json()
+  assert.deepEqual((await ask({ do: 'hubs' })).hubs.map((h) => [h.name, h.running, h.here]), [['', true, true], ['work', true, false]]); assert.match((await ask({ do: 'hub', name: '../x' })).error, /small letters/)
+  s.ends.push(...['a', 'b', 'c'].map((n) => ['--hub', n, 'quit'])); const three = await Promise.all(['a', 'b', 'c'].map((n) => s.cli(['--hub', n, '--no-open']))) // made at the same moment
+  assert.deepEqual(three.map((r) => r.code), [0, 0, 0], three.map((r) => r.err).join()); assert.equal(new Set(three.map((r) => /localhost:(\d+)/.exec(r.out)[1])).size, 3)
+  assert.equal((await s.cli(['--hub', 'work', 'quit'])).code, 0); assert.equal((await s.cli(['status'])).code, 0); await assert.rejects(fetch(`http://127.0.0.1:${port}/config`))
+  const again = await ask({ do: 'hub', name: 'work' }); assert.equal(again.error, null); assert.equal(again.hubs.find((h) => h.name === 'work').running, true) // started from the page
 })

@@ -1,4 +1,4 @@
-import { AGENTS, ago, awaited, cards, count, data, folder, fresh, places, reading, same, sessions, writersIn, NAMES } from './cards.mjs'
+import { AGENTS, STATIONS, ago, awaited, cards, count, data, folder, fresh, health, places, reading, same, sessions, stations, writersIn, NAMES } from './cards.mjs'
 
 // How this page reaches the hub: by itself in a browser or a window of its own, through the extension in VS Code and Cursor.
 const editor = globalThis.agentHubEditor, waiting = new Map()
@@ -10,15 +10,16 @@ const viaEditor = (type, body) => new Promise((resolve, reject) => {
 const tellHub = async (body) => editor ? viaEditor('do', body) : (await fetch('/api/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()
 const hubConfig = async () => editor ? viaEditor('config') : (await fetch('/config')).json()
 const section = () => editor ? here : location.hash.slice(1)
-function goTo(view) { if (editor) { here = view; editor.setState({ view }); draw() } else location.hash = view }
+function goTo(view) { if (editor) { here = view; editor.setState({ ...editor.getState(), view }); draw() } else location.hash = view }
 const newId = () => crypto.randomUUID?.() || [...crypto.getRandomValues(new Uint8Array(16))].map((b, i) => (i === 6 ? b & 15 | 64 : i === 8 ? b & 63 | 128 : b).toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
 
+let net = null // what is on the network, and which hub this is
 const M = new Map(), $ = (id) => document.getElementById(id)
 const COLS = [['needs', 'Needs you'], ['queue', 'Queued'], ['work', 'Working'], ['idle', 'Idle sessions'], ['git', 'To commit or merge', 'Compared with the last fetch on that computer'], ['done', 'Done, last day']]
-const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Insights', 'Code base', 'Apps', 'Docs']
-const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad' }
+const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Docs']
+const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad', 'disk full': 'bad', connected: 'go', 'remote login is on': 'go', 'needs setup': 'ask' }
 const pick = { machine: null, type: null }
-const slug = (v) => v.toLowerCase().replace(/ /g, '-'), viewNow = () => VIEWS.find((v) => slug(v) === section()) || 'Tasks'
+const slug = (v) => v.toLowerCase().replace(/ /g, '-'), viewNow = () => VIEWS.find((v) => slug(v) === section()) || (net && !M.size ? 'Computers' : 'Tasks')
 const el = (t, c, ...k) => { const e = document.createElement(t); if (c) e.className = c; e.append(...k.filter((x) => x != null && x !== '')); return e }
 const button = (label, f, c) => { const b = el('button', c, label); b.type = 'button'; b.onclick = f; return b }
 
@@ -46,11 +47,12 @@ const cardItem = (c) => ({ key: c.key, fill: (e) => fillCard(e, c), make: () => 
 } })
 const foldItem = (key, label, list) => ({ key, make: () => el('details', '', el('summary'), el('div')), fill: (e) => { e.firstChild.textContent = label; sync(e.lastChild, list.map(cardItem)) } })
 const noteItem = (t) => ({ key: 'note', make: () => el('div', 'none'), fill: (e) => { e.textContent = t } })
-const boxes = new Map(COLS.map(([id, name, hint]) => {
+const columns = (at, cols) => new Map(cols.map(([id, name, hint]) => {
   const n = el('span'), box = el('div', 'cards'), h = el('h2', '', name, n); h.tabIndex = -1
-  const col = el('section', 'col', h, hint ? el('div', 'hint', hint) : null, box); col.setAttribute('aria-label', name); $('board').append(col)
+  const col = el('section', 'col', h, hint ? el('div', 'hint', hint) : null, box); col.setAttribute('aria-label', name); at.append(col)
   return [id, { n, box }]
 }))
+const boxes = columns($('board'), COLS), bays = columns($('stations'), STATIONS)
 function filters(all) {
   const b = (key, label, on, f) => ({ key, make: () => el('button'), fill: (e) => { e.textContent = label; e.setAttribute('aria-pressed', on); e.onclick = () => { f(); draw() } } })
   sync($('filters'), [b('all', 'All', !pick.type && !pick.machine, () => { pick.type = pick.machine = null }), ...Object.entries(TYPES).map(([k, n]) => b(k, n, pick.type === k, () => { pick.type = pick.type === k ? null : k })),
@@ -78,7 +80,7 @@ function panel(title, ...k) {
   $('panel').replaceChildren(button('Close', () => $('panel').close()), h, ...k.filter(Boolean)); if (!$('panel').open) $('panel').showModal()
 }
 $('panel').addEventListener('close', () => { if ($('panel').open) return; shown = null; // open again: this news is about the card before
-  if (document.activeElement === document.body) (viewNow() === 'Tasks' ? $('board').querySelector('h2') : $('nav').querySelector('[aria-current]'))?.focus() })
+  if (document.activeElement === document.body) (viewNow() === 'Tasks' ? $('board').querySelector('h2') : viewNow() === 'Computers' ? $('stations').querySelector('h2') : $('nav').querySelector('[aria-current]'))?.focus() })
 const field = (label, input) => { input.id = `f-${label.replace(/\W/g, '')}`; const l = el('label', '', label); l.htmlFor = input.id; return [l, input] }
 function openCard(c) {
   const detail = el('div'), acts = el('div'), say = el('div', 'msg'); say.setAttribute('role', 'status')
@@ -93,6 +95,7 @@ function openCard(c) {
 const HELP = { clash: 'Let one finish or stop it first, or give one of them its own copy of the project (git worktree).', git: 'To commit or push this, open that folder in VS Code, or start a task there.', order: 'Orders are changed in the studio, not here.', session: 'Answer this session in the window it runs in.' }
 function fillPanel(list) {
   if (!shown) return
+  if (shown.live) { shown.live(); return }
   const now = list.find((x) => x.key === shown.key), c = now || shown.card, t = c.task
   if (now) shown.card = now
   refill(shown.detail, [c.state, c.off, c.machine, c.subs, t, !now], () => [
@@ -148,6 +151,99 @@ $('new').onclick = () => {
   panel('New task', ...field('What should be done', what), ...field('Folder', where), ...field('Agent', who), modes, note, warn, el('div', 'acts', start), say); what.focus()
 }
 
+// The computers, what is on the network, and the other hubs here.
+const words = (label, value = '') => { const i = el('input'); i.type = 'text'; i.value = value; i.maxLength = 200; i.autocapitalize = 'off'; i.spellcheck = false; return [i, field(label, i)] }
+const meters = (h) => h.meters.length ? el('div', 'meters', ...h.meters.flatMap(([name, part, text]) => { const f = el('div', `fill${part >= 95 && name !== 'Processor' ? ' full' : ''}`); f.style.width = `${Math.min(100, Math.max(2, part))}%`; return [el('span', '', name), el('div', 'track', f), el('span', '', text)] })) : null
+const busy = (m) => { const open = sess(m).filter((s) => !s.over); return `${count(open.filter((s) => s.state === 'working').length, 'agent', 'agents')} working, ${count(open.length, 'open session', 'open sessions')}` }
+const stationNow = (key) => {
+  const c = stations(machines(), net).find((x) => x.key === key), i = c ? null : net?.items.find((x) => `found|${x.id}` === key && !x.machine)
+  return c || (i ? { key, id: i.id, name: i.name || i.address || i.host, state: 'found', item: i } : undefined) // not one that looks like a computer
+}
+function fillStation(e, c) {
+  e.card = c; e.className = `card${c.col === 'off' ? ' off' : ''}`
+  const m = c.machine, i = c.item, h = m && c.col === 'on' ? health(m, net?.version) : null, when = m ? (c.col === 'off' && m.lastSeen ? `seen ${ago(m.lastSeen)}` : '') : ''
+  refill(e, [c.state, c.name, when, h, m && busy(m), m?.error, i, m?.agents], () => [el('div', 'top', el('span', TONE[c.state] || (c.state === 'offline' ? 'bad' : ''), c.state), el('span', '', when)), el('b', '', c.name),
+    ...(h ? [el('div', 'sub', h.facts.join(' · ')), meters(h), el('div', 'sub', busy(m)), ...h.wrong.map((w) => el('div', 'warn', w))]
+      : m ? [el('div', 'sub', m.off ? 'Not watched until you connect it again' : m.error || 'Waiting for its first word')]
+        : [el('div', 'sub', i.problem && !i.checking ? i.problem : [i.address, ...i.services].filter(Boolean).join(' · ')), i.problem && !i.checking ? el('div', 'warn', i.todo) : null])])
+}
+const stationItem = (c) => ({ key: c.key, fill: (e) => fillStation(e, c), make: () => {
+  const e = el('article'); e.tabIndex = 0; e.setAttribute('role', 'button')
+  e.onclick = () => openStation(e.card); e.onkeydown = (k) => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); openStation(e.card) } }
+  return e
+} })
+const command = (text) => { const b = button('Copy', async () => { try { await navigator.clipboard.writeText(text); b.textContent = 'Copied' } catch { b.textContent = 'Select it and copy' } }); return el('div', '', el('div', 'do', text), b) }
+/** The form that connects a computer. `id` gives the found item's id, or what was typed. */
+function joinForm(id, name, own) {
+  const [who, whoField] = words('User name on it (if not the same as here)'), [as, asField] = words('Name on the board', name), say = el('div', 'msg'); say.setAttribute('role', 'status')
+  const go = button('Connect', async () => { if (await act({ do: 'connect', id: id(), user: own ? '' : who.value.trim(), name: as.value.trim() }, say, go)) { say.textContent = own ? '' : 'Checking it. This can take half a minute' } }, 'go-btn')
+  return { go, say, box: el('div', '', ...(own ? [] : whoField), ...asField, el('div', 'acts', go), say) }
+}
+function openStation(c) {
+  const detail = el('div'), acts = el('div'), own = c.id === 'this', form = c.item ? joinForm(() => c.id, own ? c.name.replace(/\..*$/, '') : c.item.name || c.name, own) : null
+  const say = el('div', 'msg'); say.setAttribute('role', 'status')
+  let sure = false
+  const off = button('Disconnect', () => act({ do: 'off', id: c.id }, say, off)), on = button('Connect', () => act({ do: 'on', id: c.id }, say, on), 'go-btn')
+  const gone = button('Remove from this hub', async () => { if (!sure) { sure = true; gone.textContent = 'Press again to remove'; return } const mine = panels; if (await act({ do: 'remove', id: c.id }, say, gone) && panels === mine) $('panel').close() })
+  acts.append(...(form ? [form.box] : [el('div', 'acts', off, on, gone), say]))
+  let last = ''
+  const live = () => {
+    const now = stationNow(c.key), m = now?.machine, i = now?.item, h = m ? health(m, net?.version) : null
+    if (form) { form.box.hidden = !i; form.go.disabled = !!i?.checking; form.go.textContent = i?.checking ? 'Checking' : i?.problem ? 'Try again' : 'Connect'; if (last === 'checking' && i && !i.checking) form.say.textContent = '' } else { off.hidden = !m || m.off; on.hidden = !m?.off; gone.hidden = !m }
+    last = i?.checking ? 'checking' : ''
+    refill(detail, [now?.state, h, m && busy(m), m?.error, m?.agents, m?.canStart, i], () => {
+      if (!now) return [el('p', 'go', form ? 'It is now one of this hub\'s computers.' : 'It is no longer one of this hub\'s computers.')]
+      if (i) return [el('div', TONE[now.state] || 'dim', now.state), own ? el('p', '', 'The computer this hub runs on. Connect it to see the sessions here.') : el('p', '', [i.kind, i.address, i.host !== i.address ? i.host : ''].filter(Boolean).join(' · ')),
+        i.services.length ? el('p', 'dim', `Offers: ${i.services.join(', ')}`) : null,
+        ...(i.checking ? [el('p', '', 'Trying its SSH login, then looking for Node and Agent Hub on it.')] : i.problem ? [el('p', '', i.problem), el('p', 'ask', i.todo), i.run ? command(i.run) : null] : own ? [] : [el('p', '', 'To connect it, the hub logs in over SSH with your key. It needs remote login turned on, Node, and this folder. If something is missing, the card says what to do.')])]
+      return [el('div', TONE[now.state] || (now.state === 'offline' ? 'bad' : 'dim'), now.state), el('p', 'dim', m.type === 'local' ? 'The computer this hub runs on' : m.to ? `Reached over SSH as ${m.to}` : 'Reached with a command of your own'),
+        m.off ? el('p', '', 'The hub does not watch it until you connect it again. Agents on it are not affected.') : !m.online ? el('p', '', m.error || 'Connecting') : null,
+        ...(h && m.online ? [el('p', '', h.facts.join(' · ')), meters(h), ...h.wrong.map((w) => el('p', 'warn', w)), el('p', '', busy(m)), el('p', '', m.agents.length ? `Agents: ${m.agents.join(', ')}` : 'No agents were found in VS Code there'), el('p', 'dim', m.canStart ? `The hub may start: ${m.canStart.join(', ') || 'none that were found'}` : 'The hub may only watch here. To start tasks, set "allowStart": true in collector.json on it')] : [])]
+    })
+  }
+  panel(c.name, detail, acts); shown = { key: c.key, live }; live()
+}
+function openAdd() {
+  const [host, hostField] = words('Its name or address'); host.placeholder = 'my-laptop.local'
+  const form = joinForm(() => host.value.trim(), '', false), after = el('div')
+  panel('Add a computer', el('p', '', 'Use the name you would give to ssh. The hub logs in with your key and checks what it needs.'), ...hostField, form.box, after)
+  let last = ''
+  shown = { live: () => { const id = host.value.trim(), i = net?.items.find((x) => x.id === id); if (id !== last) { last = id; form.say.textContent = '' } form.go.disabled = !!i?.checking; if (i && !i.checking && (i.problem || i.machine)) { form.say.textContent = ''; refill(after, [i.problem, i.machine], () => i.problem ? [el('p', '', i.problem), el('p', 'ask', i.todo), i.run ? command(i.run) : null] : [el('p', 'go', 'It is now one of this hub\'s computers.')]) } else refill(after, [], () => []) } }
+  host.oninput = () => fillPanel([]); host.focus()
+}
+function openHubs() {
+  const list = el('div'), say = el('div', 'msg'), [name, nameField] = words('Name of a new hub'); say.setAttribute('role', 'status'); name.placeholder = 'work'
+  const fill = (hubs) => list.replaceChildren(...hubs.map((h) => {
+    const link = el('a', 'go', 'Open'); link.href = `http://localhost:${h.port}`; link.target = '_blank'; link.rel = 'noopener'
+    const start = h.running ? null : button('Start', () => ask({ do: 'hub', name: h.name }, start))
+    return el('div', 'hub', el('div', '', el('b', '', h.name || 'Main hub'), el('div', 'dim', h.here ? 'You are looking at it' : h.running ? `Running at localhost:${h.port}` : 'Not running')), h.here ? null : h.running ? link : start)
+  }))
+  const ask = async (body, b) => { const mine = panels; b.disabled = true; say.className = 'msg dim'; say.textContent = 'One moment'; let r; try { r = await tellHub(body) } catch { r = { error: 'The hub is not answering' } } b.disabled = false; if (panels !== mine) return; say.className = 'msg bad'; say.textContent = r.error || ''; if (r.hubs) { fill(r.hubs); if (b === make && body.name === name.value.trim()) name.value = '' } }
+  const make = button('Make it', () => { if (!name.value.trim()) { say.className = 'msg bad'; say.textContent = 'Give it a name'; name.focus(); return } ask({ do: 'hub', name: name.value.trim() }, make) }, 'go-btn')
+  panel('Separate hubs', el('p', '', 'Each hub has its own computers, settings and page. Put a computer in one hub only, and the hubs show nothing of each other.'), list, ...nameField, el('div', 'acts', make), say); ask({ do: 'hubs' }, make)
+}
+const tool = (key, label, f, more = {}) => ({ key, make: () => button('', () => {}), fill: (b) => { b.textContent = label; b.onclick = f; b.disabled = !!more.off; b.className = more.main ? 'go-btn' : '' } })
+const remark = (key, text, tone = 'dim') => ({ key, make: () => el('span'), fill: (e) => { e.className = tone; if (e.textContent !== text) e.textContent = text } })
+let refused = '' // why the last button here did nothing
+const request = async (what) => { let r; try { r = await tellHub({ do: what }) } catch { r = { error: 'The hub is not answering' } } refused = r.error || ''; draw() }
+const past = (t) => ago(t).replace(/^now$/, 'just now').replace(/(min|h|d)$/, '$1 ago')
+function drawTools(view) {
+  $('tools').hidden = view !== 'Computers' && view !== 'Network'; if ($('tools').hidden) return
+  if (!net) { sync($('tools'), [remark('wait', 'Connecting')]); return }
+  const stopped = !!net.busy || !hubUp(), wrong = net.problem || refused, bad = wrong ? [remark('bad', wrong, 'bad')] : []
+  if (view === 'Computers') { sync($('tools'), [tool('look', 'Look for computers', () => request('look'), { off: stopped }), tool('add', 'Add by name', openAdd), tool('hubs', 'Separate hubs', openHubs), remark('state', net.busy ? 'Looking for computers' : net.looked ? `Last looked ${past(net.looked)}. To find more, scan under Network` : ''), ...bad]); return }
+  const where = net.ranges.map((r) => `${r.name}${r.part ? ' (the part around this computer)' : ''}`).join(' and '), size = net.ranges.reduce((n, r) => n + r.count, 0)
+  sync($('tools'), [tool('scan', 'Scan the network', () => request('scan'), { off: stopped, main: true }), remark('state', net.busy === 'scan' ? `Scanning${net.total ? `: ${net.done.toLocaleString()} of ${net.total.toLocaleString()} addresses` : ''}` : net.busy ? 'Looking' : `${net.scanned ? `Last scan ${past(net.scanned)}. ` : 'Not scanned yet; this is what was seen without a scan. '}${size ? `A scan tries each of the ${size.toLocaleString()} addresses of ${where}. Only scan a network you are allowed to scan` : ''}`), ...bad])
+}
+const KINDS = ['Computer', 'Router', 'Printer', 'TV or speaker', 'Phone or tablet', 'Home device', 'Unknown']
+function drawNetwork() {
+  const list = [...(net?.items || [])].sort((a, b) => (KINDS.indexOf(a.kind) + 99) % 99 - (KINDS.indexOf(b.kind) + 99) % 99 || (a.address || a.host).localeCompare(b.address || b.host, undefined, { numeric: true }))
+  sync($('found'), list.map((i) => ({ key: i.id, make: () => el('tr'), fill: (tr) => refill(tr, [i, ago(i.at)], () => {
+    const act = i.machine ? el('span', 'go', 'In this hub') : i.checking ? el('span', 'dim', 'Checking') : !['Computer', 'Unknown'].includes(i.kind) && !i.problem ? '' : button(i.problem ? 'Needs setup' : 'Connect', () => { goTo('computers'); const c = stationNow(`found|${i.id}`); if (c) openStation(c) })
+    return [i.name || 'No name given', i.address || i.host, i.kind, i.services.join(', '), ago(i.at), act].map((x) => el('td', '', x))
+  }) })))
+}
+
 // The other sections.
 const table = (heads, rows, nums = []) => el('table', '', el('tr', '', ...heads.map((h, i) => el('th', nums.includes(i) ? 'n' : '', h))), ...rows.map((r) => el('tr', '', ...r.map((c, i) => el('td', nums.includes(i) ? 'n' : '', c instanceof Node ? c : String(c ?? ''))))))
 const toned = (s) => el('span', TONE[s] || 'dim', s)
@@ -192,14 +288,19 @@ const PAGES = {
 }
 function draw() {
   const all = machines(), waits = all.flatMap(awaited), view = viewNow(), every = cards(all)
-  $('machines').replaceChildren(...all.map((m) => el('span', m.online ? 'go' : 'bad', m.name + (m.online ? ' online' : ` offline${m.lastSeen ? `, seen ${ago(m.lastSeen).replace(/^now$/, 'just now').replace(/(min|h|d)$/, '$1 ago')}` : ''}`))), ...(waits.length ? [el('span', 'dim', `First reading under way: ${[...new Set(waits)].map((s) => NAMES[s]).join(', ')}`)] : []))
+  $('machines').replaceChildren(...all.filter((m) => !m.off).map((m) => el('span', m.online ? 'go' : 'bad', m.name + (m.online ? ' online' : ` offline${m.lastSeen ? `, seen ${ago(m.lastSeen).replace(/^now$/, 'just now').replace(/(min|h|d)$/, '$1 ago')}` : ''}`))), ...(waits.length ? [el('span', 'dim', `First reading under way: ${[...new Set(waits)].map((s) => NAMES[s]).join(', ')}`)] : []))
   const on = all.flatMap((m) => fresh(m, 'work') ? (data(m, 'work')?.lanes || []).filter((l) => l.status === 'on').map((l) => l.lane.toUpperCase() + (all.length > 1 ? ` (${m.name})` : '')) : [])
   $('lanes').textContent = on.length ? `Lanes on: ${on.join(', ')}` : ''
-  const n = { Tasks: every.filter((c) => c.col !== 'done').length, Agents: all.flatMap(sess).filter((s) => !s.over).length }
+  const own = net?.hub ? `Agent Hub: ${net.hub}` : 'Agent Hub'; if (document.title !== own) { document.title = own; document.querySelector('h1').textContent = own }
+  const n = { Computers: all.filter((m) => m.online).length || undefined, Network: net?.items.length || undefined, Tasks: every.filter((c) => c.col !== 'done').length, Agents: all.flatMap(sess).filter((s) => !s.over).length }
   sync($('nav'), VIEWS.map((v) => ({ key: v, make: () => { const b = el('button', '', v, el('span')); b.onclick = () => { goTo(slug(v)) }; return b }, fill: (b) => { b.lastChild.textContent = n[v] ?? ''; if (v === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current') } })))
   const board = view === 'Tasks'
-  $('board').hidden = $('filters').hidden = !board; $('page').hidden = board
-  if (board) drawBoard(all, every); else { const y = $('page').scrollTop; $('page').replaceChildren(el('h2', '', view), ...PAGES[view](all).filter((x) => x != null && x !== '')); $('page').scrollTop = y }
+  $('board').hidden = $('filters').hidden = !board; $('stations').hidden = view !== 'Computers'; $('network').hidden = view !== 'Network'; $('page').hidden = !PAGES[view]
+  drawTools(view)
+  if (board) drawBoard(all, every); else if (view === 'Network') drawNetwork(); else if (view === 'Computers') {
+    const list = stations(all, net)
+    for (const [id] of STATIONS) { const mine = list.filter((c) => c.col === id), { n: total, box } = bays.get(id); total.textContent = mine.length; sync(box, [...mine.map(stationItem), ...(mine.length ? [] : [noteItem(!net ? 'Connecting' : id === 'found' ? net.busy ? 'Looking' : 'No other computers were found' : id === 'on' ? 'None yet. Choose one under Found' : 'None')])]) }
+  } else { const y = $('page').scrollTop; $('page').replaceChildren(el('h2', '', view), ...PAGES[view](all).filter((x) => x != null && x !== '')); $('page').scrollTop = y }
   fillPanel(every)
 }
 function drawBoard(all, every) {
@@ -211,13 +312,13 @@ function drawBoard(all, every) {
     if (id === 'git') show.sort((a, b) => (a.at || 0) - (b.at || 0)); else if (id !== 'queue') show.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0))
     const { n: total, box } = boxes.get(id), cut = id === 'done' ? 8 : 50
     total.textContent = mine.length
-    sync(box, [...show.slice(0, cut).map(cardItem), ...(show.length > cut ? [foldItem('more', `${show.length - cut} more`, show.slice(cut))] : []), ...(held.length ? [foldItem('held', `${held.length} on hold`, held)] : []), ...(mine.length ? [] : [noteItem(reading(all, id) || (id === 'needs' ? 'No questions, stalls or blockers found' : 'Nothing here'))])])
+    sync(box, [...show.slice(0, cut).map(cardItem), ...(show.length > cut ? [foldItem('more', `${show.length - cut} more`, show.slice(cut))] : []), ...(held.length ? [foldItem('held', `${held.length} on hold`, held)] : []), ...(mine.length ? [] : [noteItem(!all.length && net ? 'No computers in this hub yet. Add one under Computers' : reading(all, id) || (id === 'needs' ? 'No questions, stalls or blockers found' : 'Nothing here'))])])
   }
 }
 let queued = false
 const later = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; try { draw() } catch (e) { $('lanes').textContent = `The page could not be drawn: ${e.message}`; throw e } }, 150) }
 let es
-function hear(text) { const was = hubUp(), m = JSON.parse(text); heard = Date.now(); if (!m.beat) M.set(m.id, m); if (!m.beat || !was) later() }
+function hear(text) { const was = hubUp(), m = JSON.parse(text); heard = Date.now(); if (m.network) { net = m; for (const id of M.keys()) if (!m.computers.includes(id)) M.delete(id) } else if (!m.beat) M.set(m.id, m); if (!m.beat || !was) later() }
 function listen() { if (editor) { editor.postMessage({ type: 'listen' }); return } es?.close(); es = new EventSource('/events'); es.onmessage = (e) => hear(e.data) }
 if (editor) addEventListener('message', ({ data: m }) => { if (m?.type === 'event') hear(m.data); if (m?.type === 'answer') waiting.get(m.id)?.(m.body) })
 listen()

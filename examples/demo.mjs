@@ -1,5 +1,11 @@
 // A made-up computer, to see the board without any agent:  AGENT_HUB_CONFIG=examples/demo.json npm start
-const which = process.argv[2] === 'studio' ? 'studio' : 'laptop', say = (o) => process.stdout.write(`${JSON.stringify(o)}\n`)
+if (process.argv[2] === 'network') { // what a look and a scan of the made-up network find: the hub's "networkCommand"
+  const pc = { name: 'Office PC', address: '10.0.0.21', services: ['Remote login (SSH)', 'File sharing'], from: ['Scan'] }, mini = { name: 'Mac mini', host: 'mac-mini.local', address: '10.0.0.14', services: ['Remote login (SSH)', 'Screen sharing'], from: ['Bonjour'] }
+  const old = { name: 'Old laptop', host: 'old-laptop', address: '10.0.0.30', services: ['File sharing'], from: ['SSH settings'], problem: 'It was reached, but Node 20 or later was not found on it', todo: 'Install it there from nodejs.org, then try again' }
+  const rest = [{ name: 'Router', address: '10.0.0.1', services: ['Web page'], from: ['Router'] }, { name: 'Hall printer', address: '10.0.0.40', services: ['Printing'], from: ['Bonjour'] }, { name: 'Meeting room TV', address: '10.0.0.51', services: ['AirPlay'], from: ['Bonjour'] }, { address: '10.0.0.77', services: [], from: ['Seen by this computer'] }]
+  console.log(JSON.stringify([mini, old, ...rest, ...(process.argv[3] === 'scan' ? [pc, { address: '10.0.0.62', services: ['iPhone or iPad'], from: ['Scan'] }] : [])])); process.exit()
+}
+const GB = 2 ** 30, which = process.argv[2] === 'studio' ? 'studio' : 'laptop', say = (o) => process.stdout.write(`${JSON.stringify(o)}\n`)
 const ago = (min) => Date.now() - min * 60000, day = 1440
 const chat = (agent, id, title, cwd, state, min, more) => ({ agent, id, title, cwd: `/work/${cwd}`, where: 'VS Code', state, at: ago(min), ...more })
 const repo = (name, trees, branches = []) => ({ repo: `/work/${name}`, id: name, name, error: null,
@@ -22,6 +28,10 @@ const DATA = {
     git: [repo('photo-tools', [['photo-tools', 'importer-tests', 4, 1, 75], ['photo-tools-build', 'new-build', 11, 0, day]])],
     docs: [{ project: 'photo-tools', path: '/work/photo-tools', files: [{ name: 'README.md', at: ago(75) }] }], work: null }),
 }
-const now = () => { for (const [source, d] of Object.entries({ tasks: [], ...DATA[which]() })) say({ type: 'data', source, data: source === 'work' ? d : { items: d, problems: [] } }) }
-say({ type: 'hello', host: which, platform: 'darwin', agents: ['Claude', 'Codex', 'Mistral'], canStart: [], limits: { tasks: 60000, claude: 60000, codex: 60000, mistral: 60000, git: 60000, docs: 60000, work: 60000 } })
+const HEALTH = {
+  laptop: { system: 'macOS 15.5', node: '22.14.0', hub: '', up: ago(4 * day), cores: 10, cpu: 35, memory: { total: 32 * GB, used: 19 * GB }, disk: { total: 994 * GB, free: 412 * GB }, battery: 64 },
+  studio: { system: 'Ubuntu 24.04', node: '22.14.0', hub: '', up: ago(31 * day), cores: 24, cpu: 80, memory: { total: 64 * GB, used: 41 * GB }, disk: { total: 1900 * GB, free: 730 * GB }, battery: null },
+}
+const now = () => { say({ type: 'data', source: 'health', data: HEALTH[which] }); for (const [source, d] of Object.entries({ tasks: [], ...DATA[which]() })) say({ type: 'data', source, data: source === 'work' ? d : { items: d, problems: [] } }) }
+say({ type: 'hello', host: which, platform: 'darwin', agents: ['Claude', 'Codex', 'Mistral'], canStart: [], limits: { tasks: 60000, health: 60000, claude: 60000, codex: 60000, mistral: 60000, git: 60000, docs: 60000, work: 60000 } })
 now(); setInterval(now, 10000); setInterval(() => say({ type: 'beat' }), 2000); process.stdin.on('end', () => process.exit()).resume()

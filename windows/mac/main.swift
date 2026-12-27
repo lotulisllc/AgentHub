@@ -18,7 +18,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         web.navigationDelegate = self
         web.uiDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Agent Hub"
+        window.title = info("HubName").isEmpty ? "Agent Hub" : "Agent Hub: " + info("HubName")
         window.minSize = NSSize(width: 420, height: 360)
         window.contentView = web
         window.center()
@@ -44,9 +44,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             var said = "", wrong = "Node was not found. Run agent-hub app in Terminal again."
             if let node = node {
                 p.executableURL = URL(fileURLWithPath: node)
-                p.arguments = [info("HubTop") + "/bin/agent-hub.mjs", "--no-open"]
+                p.arguments = [info("HubTop") + "/bin/agent-hub.mjs"] + (info("HubName").isEmpty ? [] : ["--hub", info("HubName")]) + ["--no-open"]
                 var env = ProcessInfo.processInfo.environment
                 env["PATH"] = info("HubPath")
+                for k in ["AGENT_HUB_NAME", "AGENT_HUB_CONFIG", "AGENT_HUB_PORT"] { env.removeValue(forKey: k) }
                 if !info("HubConfig").isEmpty { env["AGENT_HUB_CONFIG"] = info("HubConfig") }
                 if !info("HubPort").isEmpty { env["AGENT_HUB_PORT"] = info("HubPort") }
                 p.environment = env

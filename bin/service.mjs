@@ -5,10 +5,12 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SERVICE } from '../hub/config.mjs'
+import { hubDir, hubName, service, settings } from '../hub/config.mjs'
 
 if (process.platform !== 'darwin') { console.error('This command is for macOS. Elsewhere, run "npm start" from your own service manager.'); process.exit(1) }
-const top = join(dirname(fileURLToPath(import.meta.url)), '..'), label = SERVICE
+const top = join(dirname(fileURLToPath(import.meta.url)), '..'), name = hubName(), label = service()
+if (name) settings() // it must be there
+const log = name ? join(hubDir(), 'hub.log') : join(top, 'hub.log')
 const plist = join(homedir(), 'Library', 'LaunchAgents', `${label}.plist`), domain = `gui/${process.getuid()}`
 const x = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 const ctl = (...a) => spawnSync('launchctl', a, { encoding: 'utf8' })
@@ -20,8 +22,9 @@ if (what === 'install') {
 <plist version="1.0"><dict>
 <key>Label</key><string>${label}</string>
 <key>ProgramArguments</key><array><string>${x(process.execPath)}</string><string>${x(join(top, 'hub', 'server.mjs'))}</string></array>
-<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer>
-<key>StandardOutPath</key><string>${x(join(top, 'hub.log'))}</string><key>StandardErrorPath</key><string>${x(join(top, 'hub.log'))}</string>
+${name ? `<key>EnvironmentVariables</key><dict><key>AGENT_HUB_NAME</key><string>${name}</string></dict>
+` : ''}<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer>
+<key>StandardOutPath</key><string>${x(log)}</string><key>StandardErrorPath</key><string>${x(log)}</string>
 </dict></plist>
 `)
   ctl('bootout', `${domain}/${label}`)

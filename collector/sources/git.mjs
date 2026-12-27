@@ -56,7 +56,8 @@ export function parseWorktrees(text) {
 const ACTIVE = 25000, QUIET = 10 * 60000 // how often a checkout is read again: with a working agent in it, and without
 const pause = (ms) => new Promise((r) => setTimeout(r, ms))
 const overloaded = () => loadavg()[0] > cpus().length * 1.5
-const real = (p) => { try { return realpathSync(p) } catch { return resolve(p) } }
+// .native: Windows has a short name for some folders (RUNNER~1), and only this gives the name git uses.
+const real = (p) => { try { return realpathSync.native(p) } catch { return resolve(p) } }
 /** Whether folder `dir` is `tree` or in it, however the system spells the two paths. */
 export function inside(dir, tree) { if (!dir) return false; const r = relative(real(tree), real(dir)); return r === '' || (!/^\.\.([\\/]|$)/.test(r) && !isAbsolute(r)) }
 

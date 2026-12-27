@@ -82,6 +82,8 @@ test('git: nothing a scanned repository names is run', async (t) => {
 test('git: an LFS extension or an odd filter name in a repository is not run either', { skip: process.platform === 'win32' }, async (t) => {
   // A stand-in for git-lfs that, like the real one, runs the extensions a repository names.
   const top = temp(t), tools = join(top, 'tools'), was = process.env.PATH; mkdirSync(tools)
+  const before = { ...process.env }; Object.assign(process.env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }) // a real Git LFS on this computer stays out of it
+  t.after(() => { for (const k of ['GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL']) if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k] })
   writeFileSync(join(tools, 'git-lfs'), '#!/bin/sh\nsh -c "$(git config --get lfs.extension.x.clean || echo cat)"\n', { mode: 0o755 })
   process.env.PATH = `${tools}:${was}`; t.after(() => { process.env.PATH = was })
   const { gitReader: fresh } = await import('../collector/sources/git.mjs?tools')

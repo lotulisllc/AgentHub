@@ -5,7 +5,7 @@
   "networkCommand": ["node", "examples/demo.mjs", "network"],
   "machines": [
     { "id": "laptop", "name": "Laptop", "type": "command", "command": ["node", "examples/demo.mjs", "laptop"] },
-    { "id": "studio", "name": "Studio", "type": "command", "command": ["node", "examples/demo.mjs", "studio"] },
+    { "id": "desktop", "name": "Desktop", "type": "command", "command": ["node", "examples/demo.mjs", "desktop"] },
     { "id": "spare", "name": "Spare laptop", "type": "command", "command": ["node", "examples/demo.mjs", "laptop"], "off": true }
   ]
 }

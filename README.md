@@ -4,7 +4,7 @@ One live page showing what your coding agents are doing on all your computers, a
 
 It reads the session files that Claude Code, Codex and Mistral Vibe already write, so chats open in VS Code appear without any setup in VS Code.
 
-![The board with sample data: what needs you, what is queued, working and done, on two computers](docs/board.png)
+![The board with made-up sample data from a bakery: what needs you, what is queued, working and done, on two computers](docs/board.png)
 
 ## What you need
 
@@ -167,7 +167,7 @@ Off until you set `"allowStart": true` in `collector.json` on a computer. Each c
 
 A board of its own, with a card for each computer:
 
-![The computers board with sample data: found, needs setup, connected with their health, and disconnected](docs/computers.png)
+![The computers board with made-up sample data: found, needs setup, connected with their health, and disconnected](docs/computers.png)
 
 | Column | What is in it |
 |---|---|

@@ -291,7 +291,7 @@ function draw() {
   $('machines').replaceChildren(...all.filter((m) => !m.off).map((m) => el('span', m.online ? 'go' : 'bad', m.name + (m.online ? ' online' : ` offline${m.lastSeen ? `, seen ${ago(m.lastSeen).replace(/^now$/, 'just now').replace(/(min|h|d)$/, '$1 ago')}` : ''}`))), ...(waits.length ? [el('span', 'dim', `First reading under way: ${[...new Set(waits)].map((s) => NAMES[s]).join(', ')}`)] : []))
   const on = all.flatMap((m) => fresh(m, 'work') ? (data(m, 'work')?.lanes || []).filter((l) => l.status === 'on').map((l) => l.lane.toUpperCase() + (all.length > 1 ? ` (${m.name})` : '')) : [])
   $('lanes').textContent = on.length ? `Lanes on: ${on.join(', ')}` : ''
-  const own = net?.hub ? `Agent Hub: ${net.hub}` : 'Agent Hub'; if (document.title !== own) { document.title = own; document.querySelector('h1').textContent = own }
+  const own = net?.sample ? 'Agent Hub (sample data)' : net?.hub ? `Agent Hub: ${net.hub}` : 'Agent Hub'; if (document.title !== own) { document.title = own; document.querySelector('h1').textContent = own }
   const n = { Computers: all.filter((m) => m.online).length || undefined, Network: net?.items.length || undefined, Tasks: every.filter((c) => c.col !== 'done').length, Agents: all.flatMap(sess).filter((s) => !s.over).length }
   sync($('nav'), VIEWS.map((v) => ({ key: v, make: () => { const b = el('button', '', v, el('span')); b.onclick = () => { goTo(slug(v)) }; return b }, fill: (b) => { b.lastChild.textContent = n[v] ?? ''; if (v === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current') } })))
   const board = view === 'Tasks'

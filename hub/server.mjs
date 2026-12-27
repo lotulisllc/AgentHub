@@ -39,7 +39,7 @@ function send(c, o) {
 }
 const push = (m) => { for (const c of clients) send(c, m) }
 const net = finder({ file: cfg.networkCommand ? null : networkFile({ path: cfgPath, name }), command: Array.isArray(cfg.networkCommand) ? cfg.networkCommand.map(String) : null, machines: () => cfg.machines, changed: () => push(network()) })
-const network = () => ({ ...net.view(), ...(cfg.sample ? { host: 'This computer' } : {}), version: VERSION, hub: name, computers: [...machines.keys()] })
+const network = () => ({ ...net.view(), ...(cfg.sample ? { host: 'This computer', sample: true } : {}), version: VERSION, hub: name, computers: [...machines.keys()] })
 
 function connect(m, wait = 1000) {
   const state = machines.get(m.id)

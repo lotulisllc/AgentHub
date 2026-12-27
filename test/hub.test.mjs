@@ -110,7 +110,7 @@ test('the page finds a computer, connects it, switches it off and on, and remove
   await h.ask({ do: 'remove', id: 'ann' }); await ann((m) => !m, 'gone'); await wait(1500); await ann((m) => !m, 'still gone'); assert.equal(h.cfg().machines.length, 1); assert.equal((await h.network(() => true)).items.find((i) => i.name === 'Mac').machine, null)
 })
 test('a hub over sample data changes nothing', async (t) => {
-  const h = await start(t, 'say(HELLO)', { sample: true }); for (const d of ['connect', 'off', 'remove', 'hub']) assert.match((await h.ask({ do: d, id: 'm' })).error, /sample/)
+  const h = await start(t, 'say(HELLO)', { sample: true }); assert.equal((await h.network(() => true)).sample, true); for (const d of ['connect', 'off', 'remove', 'hub']) assert.match((await h.ask({ do: d, id: 'm' })).error, /sample/)
 })
 test('a hub that is stopping takes no new work', { skip: process.platform === 'win32' }, async (t) => {
   const h = await start(t, "say(HELLO);process.on('SIGTERM',()=>{});setInterval(()=>say({type:'beat'}),100)", {}, { ssh: '#!/bin/sh\ntouch "$(dirname "$0")/ran"\nexec sleep 5\n' }); await h.until((s) => s.online, 'on') // a collector that is slow to end

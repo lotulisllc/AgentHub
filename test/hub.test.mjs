@@ -12,13 +12,14 @@ import { checked } from '../hub/check.mjs'
 const hub = fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const HELLO = { type: 'hello', host: 'h', agents: [], limits: { claude: 400 } }
 const DATA = { type: 'data', source: 'claude', data: { items: [{ agent: 'Claude', id: '1', title: 'T', cwd: '/x', state: 'working', at: 1 }], problems: [] } }
+const win = process.platform === 'win32' // it gives an old process number to a new program at once, so nothing is stopped by number there
 /** A hub over one made-up collector: `body` is its script, with say(object). */
 async function start(t, body, more = {}, files = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agent-hub-')), cfg = join(dir, 'machines.json'), pids = join(dir, 'pids')
-  const script = `const fs=require('fs');fs.appendFileSync(${JSON.stringify(pids)},process.pid+'\\n');const say=o=>process.stdout.write(JSON.stringify(o)+'\\n');const HELLO=${JSON.stringify(HELLO)},DATA=${JSON.stringify(DATA)};const RUN=fs.readFileSync(${JSON.stringify(pids)},'utf8').trim().split('\\n').length;setInterval(()=>{},1000);${body}`
+  const script = `const fs=require('fs');fs.appendFileSync(${JSON.stringify(pids)},process.pid+'\\n');const say=o=>process.stdout.write(JSON.stringify(o)+'\\n');const HELLO=${JSON.stringify(HELLO)},DATA=${JSON.stringify(DATA)};const RUN=fs.readFileSync(${JSON.stringify(pids)},'utf8').trim().split('\\n').length;setInterval(()=>{},1000);${win ? "process.stdin.on('end',()=>process.exit()).on('error',()=>process.exit()).resume();" : ''}${body}`
   writeFileSync(cfg, JSON.stringify({ port: 0, alerts: false, search: false, machines: [{ id: 'm', name: 'M', type: 'command', command: [process.execPath, '-e', script] }], ...more })); for (const [n, text] of Object.entries(files)) writeFileSync(join(dir, n), text, { mode: 0o755 })
   const child = spawn(process.execPath, [hub], { env: { ...process.env, HOME: dir, USERPROFILE: dir, PATH: `${dir}${delimiter}${process.env.PATH}`, AGENT_HUB_CONFIG: cfg, AGENT_HUB_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'] })
-  t.after(async () => { if (child.exitCode === null) { child.kill('SIGKILL'); await wait(100) } for (const p of all()) try { process.kill(p, 'SIGKILL') } catch { /* gone */ } rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) })
+  t.after(async () => { if (child.exitCode === null) { child.kill('SIGKILL'); await wait(100) } if (!win) for (const p of all()) try { process.kill(p, 'SIGKILL') } catch { /* gone */ } rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) })
   const all = () => existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n').map(Number) : []
   const url = await new Promise((r, no) => child.on('exit', () => no(new Error('the hub ended'))).stdout.on('data', (d) => { const m = /http:\/\/localhost:\d+/.exec(d); if (m) r(m[0].replace('localhost', '127.0.0.1')) }))
   const state = async () => (await (await fetch(`${url}/api/state`)).json())[0]

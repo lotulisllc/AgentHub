@@ -27,7 +27,7 @@ const bad=m.prompt==='break';d('tasks',[{id:m.id,agent:'Claude',cwd:m.cwd,mode:m
   const env = { ...process.env, HOME: dir, USERPROFILE: dir, AGENT_HUB_CONFIG: cfg }; delete env.AGENT_HUB_PORT
   const cli = (args, { cwd = work, input = '', more = {} } = {}) => new Promise((r) => {
     const c = spawn(process.execPath, [bin, ...args], { cwd, env: { ...env, ...more } }); let out = '', err = ''
-    c.stdout.on('data', (d) => { out += d }); c.stderr.on('data', (d) => { err += d }); c.stdin.end(input); c.on('close', (code) => r({ code, out, err }))
+    c.stdout.on('data', (d) => { out += d }); c.stderr.on('data', (d) => { err += d }); c.stdin.end(input); c.on('close', (code) => { const log = join(dir, '.agent-hub/hub.log'); r({ code, out, err: /stopped answering/.test(err) ? `${err}The hub's log: ${existsSync(log) ? readFileSync(log, 'utf8') : 'none'}` : err }) })
   })
   const ends = [['quit']] // every hub this test starts
   t.after(async () => { for (const e of ends) await cli(e); await wait(100); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) })

@@ -16,7 +16,7 @@ const newId = () => crypto.randomUUID?.() || [...crypto.getRandomValues(new Uint
 let net = null // what is on the network, and which hub this is
 const M = new Map(), $ = (id) => document.getElementById(id)
 const COLS = [['needs', 'Needs you'], ['queue', 'Queued'], ['work', 'Working'], ['idle', 'Idle sessions'], ['git', 'To commit or merge', 'Compared with the last fetch on that computer'], ['done', 'Done, last day']]
-const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Usage', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Docs']
+const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Usage', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Notes', 'Docs']
 const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad', 'disk full': 'bad', connected: 'go', 'remote login is on': 'go', 'needs setup': 'ask', ready: 'go', 'changes needed': 'ask', 'nearly used up': 'ask', 'used up': 'bad' }
 const pick = { machine: null, type: null }
 const slug = (v) => v.toLowerCase().replace(/ /g, '-'), viewNow = () => VIEWS.find((v) => slug(v) === section()) || (net && !M.size ? 'Computers' : 'Tasks')
@@ -75,7 +75,7 @@ async function act(body, say, busy) {
 }
 let panels = 0 // which panel is open: an answer that comes late must not touch the next one
 function panel(title, ...k) {
-  panels += 1; shown = null
+  panels += 1; shown = null; $('panel').className = ''
   const h = el('h2', '', title); h.id = 'panel-title'
   $('panel').replaceChildren(button('Close', () => $('panel').close()), h, ...k.filter(Boolean)); if (!$('panel').open) $('panel').showModal()
 }
@@ -93,7 +93,7 @@ function openCard(c) {
   }
   const w = c.work, next = w ? el('div', 'acts') : null, look = w && button('Review', () => openReview(w)), hand = w && button(w.review ? 'Have it fixed' : 'Hand over', () => openStart(w))
   if (w) next.append(look, hand)
-  panel(c.title, detail, acts, next); shown = { key: c.key, detail, acts, look, hand, card: c }; fillPanel(cards(machines()))
+  panel(c.title, detail, next, acts); shown = { key: c.key, detail, acts, look, hand, card: c }; fillPanel(cards(machines()))
 }
 const HELP = { clash: 'Let one finish or stop it first, or give one of them its own copy of the project (git worktree).', git: 'To commit or push this, open that folder in VS Code, or start a task there.', order: 'Orders are changed in the studio, not here.', session: 'Answer this session in the window it runs in.' }
 const helps = (m) => !!(m?.online && m.canStart?.length && m.reads.includes('usage')) // an older Agent Hub there cannot review or hand over
@@ -111,7 +111,7 @@ function fillPanel(list) {
   const also = siblings(t)
   refill(shown.detail, [c.state, c.off, c.machine, c.subs, t, !now, also.map((x) => [x.agent, x.state, x.verdict])], () => [
     el('div', TONE[c.state] || 'dim', c.state + (c.machine ? ` on ${c.machine}` : '') + (c.off ? ', last known, not live' : '')), now ? null : el('p', 'ask', 'This is no longer on the board.'),
-    ...(t ? [el('p', '', `${t.agent} in ${t.cwd}`), el('p', 'dim', t.mode === 'edit' ? 'May change files in that folder' : 'May only read'), t.error ? el('p', 'bad', t.error) : null, t.refused.length ? el('p', 'ask', `Was not allowed to use: ${t.refused.join(', ')}`) : null,
+    ...(t ? [el('p', '', `${t.agent} in ${t.cwd}`), el('p', 'dim', t.mode === 'edit' ? 'May change files in that folder' : 'May only read'), t.notes ? el('p', 'dim', 'It was given the project\'s notes') : null, t.error ? el('p', 'bad', t.error) : null, t.refused.length ? el('p', 'ask', `Was not allowed to use: ${t.refused.join(', ')}`) : null,
       ...t.turns.flatMap((x, i) => [el('div', 'turn', el('div', 'who', 'You'), el('pre', '', x.prompt)), x.answer || i === t.turns.length - 1 ? el('div', 'turn', el('div', 'who', t.agent), el('pre', '', x.answer || (t.state === 'working' ? 'Working' : 'No answer'))) : null]), t.now ? el('p', 'go', `Now: ${t.now}`) : null,
       ...(also.length ? [el('h3', '', 'Other reviews of the same changes'), ...also.map((x) => { const b = button(`${x.agent}: ${x.verdict || x.state}`, () => { const o = cards(machines()).find((k) => k.task?.id === x.id); if (o) openCard(o) }); return el('p', '', b) })] : [])]
       : [...c.subs.map((x) => el('p', '', x)), el('p', 'dim', c.state === 'same folder' ? HELP.clash : HELP[c.type] || '')])])
@@ -192,6 +192,52 @@ function openReview(w) {
     goTo('tasks'); pick.type = pick.machine = null; $('panel').close(); draw()
   }, 'go-btn')
   panel(`Review ${w.title}`, el('p', '', `${folder(has.path)} on ${m.name}`), who, scope, ...field('Look most of all at (optional)', ask), el('p', 'dim', 'Each one gets the changes as text and can only read. They go to that agent\'s service. Files that usually hold keys or passwords are named, not passed on.'), warn, el('div', 'acts', go), say); who.querySelector('input').focus()
+}
+
+// The notes that a project keeps for every agent.
+const notesOf = (m) => data(m, 'notes')?.items || []
+const mayNote = (m) => !!(m?.online && m.canStart && fresh(m, 'notes'))
+function openNotes(machine, path) {
+  const find = () => { const m = machines().find((x) => x.id === machine); return { m, n: m && notesOf(m).find((x) => x.path === path) } }, first = find(); if (!first.n) return
+  const text = el('textarea', 'long'), say = el('div', 'msg'), top = el('div'), low = el('div'), box = el('div', '', ...field('What every agent should know', text)); say.setAttribute('role', 'status'); text.maxLength = 20000; text.spellcheck = false
+  let had = null // the file's text as it was put in the box, and its mark
+  const same = (a, b) => a.trimEnd() === b.trimEnd(), send = async (body, b, done) => { if (await act({ machine, cwd: path, ...body }, say, b)) say.textContent = done }
+  const take = (n) => { had = { text: n.text, mark: n.mark }; text.value = n.text }
+  const start = button('Start notes', () => send({ do: 'notes', prompt: '', from: '' }, start, 'Made'), 'go-btn'), save = button('Save', () => send({ do: 'notes', prompt: text.value, from: had.mark }, save, 'Saved'), 'go-btn')
+  const load = button('Show the file as it is now', () => { const { n } = find(); if (n?.text != null) { take(n); say.textContent = ''; live() } }), tell = button('Tell chats in VS Code too', () => send({ do: 'tell' }, tell, 'Added'))
+  function live() {
+    const { m, n } = find(), may = mayNote(m), none = n && n.text === null
+    if (n && !none && (!had || had.mark !== n.mark) && (!had || same(text.value, had.text) || same(text.value, n.text))) { if (had && same(text.value, n.text)) had = { text: n.text, mark: n.mark }; else take(n) }
+    const moved = !!had && !!n && n.mark !== had.mark
+    box.hidden = !had; text.readOnly = !may || !!n?.long; save.hidden = !had; save.disabled = !may || moved || !!n?.long || same(text.value, had?.text || ''); load.hidden = !moved || none; start.hidden = !none || !!had; start.disabled = !may; tell.hidden = !n || none || n.told.length === 2; tell.disabled = !may
+    refill(top, [none && !had, moved, may, n?.long, m?.online, !!n], () => [
+      !n ? el('p', 'ask', 'The hub does not see this project now.') : null,
+      none && !had ? el('p', '', 'Notes are one file, AGENT-NOTES.md, in the project\'s folder. Every task the hub starts there gets it, whichever agent does the work, and agents that may change files add to it. Starting makes that file. Commit it like any other, so it reaches your other computers and branches.') : null,
+      moved ? el('p', 'ask', none ? 'The file is gone. Your text is still here to copy.' : 'The file has changed since you began. Your text is still here; copy what you need before you load the new one.') : null,
+      n?.long ? el('p', 'ask', 'These notes are too long to be changed here, and agents get only the first part. Shorten the file itself.') : null,
+      n && !may ? el('p', 'dim', m.online && !m.canStart ? 'To change notes here, set "allowStart": true in collector.json on that computer.' : 'They can be changed when that computer answers.') : null])
+    refill(low, [n?.told, none], () => !n || none ? [] : [el('h3', '', 'Chats you open yourself'), el('p', 'dim', n.told.length === 2 ? 'CLAUDE.md and AGENTS.md in this project point to the notes, so Claude, Codex and Mistral are told to read them.' : `Those know nothing of the notes until ${n.told.length ? `${n.told[0] === 'CLAUDE.md' ? 'AGENTS.md' : 'CLAUDE.md'} points` : 'CLAUDE.md (Claude) and AGENTS.md (Codex, Mistral) point'} to them. The button adds one line there, and makes the file if it is missing.`)])
+  }
+  text.oninput = live
+  panel(`Notes: ${first.n.project}`, el('p', 'dim', `${path}${M.size > 1 ? ` on ${first.m.name}` : ''}`), top, box, el('div', 'acts', start, save, load), say, low, el('div', 'acts', tell)); $('panel').className = 'wide'; shown = { live }; live()
+}
+
+// Alerts on a phone.
+$('phone').onclick = () => {
+  const top = el('div'), low = el('div'), acts = el('div', 'acts'), say = el('div', 'msg'), boxes = el('fieldset'); say.setAttribute('role', 'status')
+  const ask = (body, b, done = '') => act({ do: 'phone', ...body }, say, b).then((ok) => { if (ok) say.textContent = done })
+  const on = button('Turn on', () => ask({ what: 'on' }, on), 'go-btn'), off = button('Turn off', () => ask({ what: 'off' }, off)), test = button('Send a test', () => ask({ what: 'test' }, test, 'Sent. It should be on your phone in a moment'), 'go-btn')
+  const ticks = [['titles', 'Say what the work is called'], ['done', 'Also tell me when a task is done'], ['always', 'Also when I am at this computer']].map(([k, label]) => { const i = el('input'); i.type = 'checkbox'; i.value = k; i.onchange = () => ask({ what: 'set', options: ticks.filter((x) => x.checked).map((x) => x.value).join() }, i); boxes.append(el('label', '', i, ` ${label}`)); return i })
+  acts.append(on, test, off)
+  let was
+  const live = () => {
+    const p = net?.phone, sig = JSON.stringify([p?.titles, p?.done, p?.always])
+    on.hidden = !!p; off.hidden = test.hidden = boxes.hidden = !p; if (p && sig !== was) for (const i of ticks) i.checked = p[i.value]; was = sig
+    refill(top, [p?.topic, p?.server], () => p ? [el('p', '', '1. Install the app "ntfy" on your phone. It is free and needs no account.'), el('p', '', `2. In the app, subscribe to this topic${p.server === 'https://ntfy.sh' ? '' : ` on the server ${p.server}`}:`), command(p.topic), el('p', '', '3. Send a test.'), el('p', 'dim', 'Whoever knows the topic can read these alerts, so keep it as you would a password. Turning alerts off and on again gives a new one.')]
+      : [el('p', '', 'Your phone can tell you when an agent needs you and you are away from this computer: a question, a failure, one that may be stuck, or a plan that is nearly used up.'), el('p', '', 'The alerts pass through ntfy.sh, a free service. They say which agent, what is up and on which computer. What the work is called is left out unless you allow it, and what an agent said is never sent.'), el('p', 'dim', 'Nothing is sent until you turn this on.')])
+    refill(low, [p?.last, p?.last && ago(p.last.at), !!p, p?.unsure], () => p ? [p.unsure ? el('p', 'bad', 'This Mac does not say whether you are at it, so alerts are waiting. Tick the last box to get them anyway.') : null, el('p', p.last?.error ? 'bad' : 'dim', !p.last ? 'Nothing was sent yet' : p.last.error ? `The last one, ${past(p.last.at)}, was not sent. ${p.last.error}` : `Last sent ${past(p.last.at)}`)] : [])
+  }
+  panel('Phone alerts', top, acts, say, boxes, low); shown = { live }; live()
 }
 
 // The computers, what is on the network, and the other hubs here.
@@ -338,6 +384,12 @@ const PAGES = {
   })]),
   Apps: (all) => [el('div', 'dim', 'Your projects, from the folders agents work in and the repositories found. Counts leave out readings that are not live.'), ...all.map((m) => old(m, ...AGENTS, 'git')),
     table(['Project', 'Working now', 'Open sessions', 'Unfinished checkouts', 'Last agent activity'], projects(all).map((p) => [p.name, p.work, p.open, p.dirty, ago(p.at)]), [1, 2, 3])],
+  Notes: (all) => [el('div', 'dim', 'What every agent working on a project should know: decisions, rules, traps and what is left. Each project keeps its own in one file, AGENT-NOTES.md, and every task started here gets it.'), ...all.filter((m) => !m.off).flatMap((m) => {
+    const items = [...notesOf(m)].sort((a, b) => (b.at || 0) - (a.at || 0) || a.project.localeCompare(b.project)), open = (n) => button(n.text === null ? 'Start notes' : 'Open', () => openNotes(m.id, n.path))
+    const gist = (n) => n.text === null ? el('span', 'dim', 'None yet') : count(n.text.split('\n').filter((x) => x.trim() && !x.startsWith('#')).length, 'line', 'lines')
+    return [all.length > 1 ? el('h3', '', m.name) : '', ...unread(m, 'notes'), old(m, 'notes'), items.length ? table(['Project', 'Notes', 'Changed', 'Chats in VS Code are told', ''], items.map((n) => [n.project, gist(n), n.at ? past(n.at) : '', n.text === null ? '' : n.told.length === 2 ? 'Yes' : n.told.length ? `Only by ${n.told[0]}` : 'No', open(n)]))
+      : el('div', 'dim', !m.online ? 'Not connected' : !m.reads.includes('notes') ? 'It has an older Agent Hub, which does not know notes' : fresh(m, 'git') ? 'No projects were found' : 'Still finding your projects')]
+  })],
   Docs: (all) => [el('div', 'dim', 'The newest Markdown documents in each project.'), ...all.flatMap((m) => [...unread(m, 'docs'), old(m, 'docs'), ...(data(m, 'docs')?.items || []).flatMap((d) => [el('h3', '', all.length > 1 ? `${d.project} on ${m.name}` : d.project), table(['Document', 'Changed'], d.files.map((f) => [f.name, ago(f.at)]))])])],
 }
 function draw() {
@@ -354,7 +406,12 @@ function draw() {
   if (board) drawBoard(all, every); else if (view === 'Network') drawNetwork(); else if (view === 'Computers') {
     const list = stations(all, net)
     for (const [id] of STATIONS) { const mine = list.filter((c) => c.col === id), { n: total, box } = bays.get(id); total.textContent = mine.length; sync(box, [...mine.map(stationItem), ...(mine.length ? [] : [noteItem(!net ? 'Connecting' : id === 'found' ? net.busy ? 'Looking' : 'No other computers were found' : id === 'on' ? 'None yet. Choose one under Found' : 'None')])]) }
-  } else { const y = $('page').scrollTop; $('page').replaceChildren(el('h2', '', view), ...PAGES[view](all).filter((x) => x != null && x !== '')); $('page').scrollTop = y }
+  } else {
+    // Notes has buttons, so it is drawn again only when it says something else: a press or the focus is not lost.
+    const y = $('page').scrollTop, sig = view === 'Notes' ? [view, Math.floor(Date.now() / 60000), all.map((m) => [m.id, m.name, m.online, m.off, m.reads, m.sources.notes?.data, m.sources.notes?.error, fresh(m, 'notes'), fresh(m, 'git')])] : [view, Math.random()]
+    const at = [...$('page').querySelectorAll('button')].indexOf(document.activeElement)
+    refill($('page'), sig, () => [el('h2', '', view), ...PAGES[view](all)]); $('page').scrollTop = y; if (at >= 0 && !$('page').contains(document.activeElement)) $('page').querySelectorAll('button')[at]?.focus()
+  }
   fillPanel(every)
 }
 function drawBoard(all, every) {

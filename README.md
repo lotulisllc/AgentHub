@@ -1,6 +1,6 @@
 # Agent Hub
 
-One live page showing what your coding agents are doing on all your computers, and the git work they have left uncommitted, unpushed or unmerged. If you allow it, you can start new Claude, Codex and Mistral tasks from it too, have one agent review another's work, and hand work over when an agent runs out.
+One live page showing what your coding agents are doing on all your computers, and the git work they have left uncommitted, unpushed or unmerged. If you allow it, you can start new Claude, Codex and Mistral tasks from it too, have one agent review another's work, hand work over when an agent runs out, and keep notes for each project that every agent gets.
 
 It reads the session files that Claude Code, Codex and Mistral Vibe already write, so chats open in VS Code appear without any setup in VS Code.
 
@@ -120,7 +120,7 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 
 ## What it shows
 
-A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has Agents, [Usage](#usage), [Computers](#computers), [Network](#network), Insights, Code base, Apps (your projects) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
+A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has Agents, [Usage](#usage), [Computers](#computers), [Network](#network), Insights, Code base, Apps (your projects), [Notes](#notes) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
 
 | Cards | Source |
 |---|---|
@@ -140,6 +140,7 @@ While something is read for the first time after the hub started, its column say
 | Sessions | The agents' own session files, above | Every few seconds |
 | Git work | Every git repository and worktree in your project folders. Each one gets a `git status`, one after the other so the computer stays quick. The first round takes a minute or more when you have many or large projects | A project an agent is working in: about every half minute. The others: every 10 to 30 minutes |
 | Docs | The newest Markdown files in the same project folders | About every minute |
+| Notes | `AGENT-NOTES.md` in the same project folders, and whether `CLAUDE.md` and `AGENTS.md` there point to it | Every 10 seconds |
 | Health | The system's own figures for processor, memory, disk and battery | Every 10 seconds |
 | Usage | The same session files, and the plan figures in `~/.claude.json` | Every minute |
 
@@ -158,7 +159,30 @@ The project folders are `~/Documents`, `~/Projects`, `~/Developer`, `~/code` and
 
 These are signs, not proof: nothing is stopped for you. Agents known to be reading only do not count as a collision. While git work could not be read lately, which its own card says, a collision may be missed or be out of date. A chat in VS Code does count, because it may change files. New task and `agent-hub run --edit` warn before they start a second one.
 
-You are told about them once with a notification on the hub's computer (macOS, and Linux with `notify-send`), also when the page is closed. Tasks started from the hub also tell you when they need an answer. Set `"alerts": false` in `machines.json` to turn that off. To reach your phone, set `alertCommand` to a command of your own; it gets a title and a text as its last two arguments. The text names the task and its computer, never what the agent said.
+You are told about them once with a notification on the hub's computer (macOS, and Linux with `notify-send`), also when the page is closed. Tasks started from the hub also tell you when they need an answer. Set `"alerts": false` in `machines.json` to turn that off. To pass them on some other way, set `alertCommand` to a command of your own; it gets a title and a text as its last two arguments. The text names the task and its computer, never what the agent said.
+
+### On your phone
+
+Press **Phone alerts** at the top and turn them on. The hub then sends alerts through [ntfy](https://ntfy.sh), a free service with an app for iPhone and Android and no account:
+
+1. Install the app "ntfy" on your phone
+2. Subscribe to the topic that the hub shows you
+3. Press **Send a test**
+
+You get the alerts above, and also the questions that agents ask in chats you opened yourself. On a Mac they come only when nobody has touched its keyboard or mouse for 5 minutes; on other systems the hub cannot tell, so they always come. Each thing is told once, and once more if it is still open when the hub starts again. An alert that could not be sent is not tried again; the panel says so.
+
+| Choice | Without it |
+|---|---|
+| Say what the work is called | An alert says only which agent, what is up and on which computer |
+| Also tell me when a task is done | Only what needs you is sent |
+| Also when I am at this computer | Only while you are away |
+
+What to know before you turn it on:
+
+- The alerts pass through ntfy.sh and your phone's push service. What an agent said is never sent.
+- The topic works like a password: whoever knows it can read your alerts and send you false ones. The hub makes a long random one and keeps it in `machines.json`. Turning alerts off and on again gives a new one.
+- To use your own ntfy server, put `"phone": { "server": "https://ntfy.example.com" }` in `machines.json`, restart the hub, then turn it on. A server that asks for a sign-in is not supported.
+- The hub's computer must be awake.
 
 ## Starting tasks
 
@@ -200,6 +224,20 @@ Press **Hand over** on a card whose agent has stopped: it reached its limit, fai
 - Nothing is handed over by itself: you choose when, and to whom.
 
 What is passed on in a review or a handover goes to the service of the agent you choose, as anything you ask it does. Both need `"allowStart": true` on that computer.
+
+## Notes
+
+Agents forget everything between tasks, and Claude does not know what Codex was told. Notes are one file for each project, `AGENT-NOTES.md`, with what all of them should know: decisions, rules, traps, and what is left.
+
+![The notes of a project with made-up sample data](docs/notes.png)
+
+- **To begin,** open **Notes** in the menu and press **Start notes** beside a project. Nothing is written in a project before that. Commit the file like any other, so that it reaches your other computers and branches.
+- **Who gets them:** every task, review and handover that the hub starts in that project, whichever agent does it. In a worktree the agent gets that folder's own notes, and the main folder's too when those are newer.
+- **Who writes them:** you, on the page or in any editor, and agents that may change files. Those are asked to add a short dated line when they learned something the next one must know, and to take out what is no longer true. They may forget, or get it wrong, so read the notes now and then.
+- **Chats you open yourself** do not know of the notes until you press **Tell chats in VS Code too**. This adds one line to `CLAUDE.md` (Claude) and `AGENTS.md` (Codex, Mistral) that says to read them, and makes those files if they are missing.
+- If the file changed while you were writing, the page says so and keeps your text. This is checked again at the moment you save; only an editor that saves in that very instant can be missed.
+
+Keep them short: they are sent along with every task, so long ones cost tokens. Agents get the first 20,000 characters. Never put a key or password in them. The notes go to the service of whichever agent you start, and an agent takes them seriously, so read the ones in a project you got from someone else before you start a task there. Changing notes on the page needs `"allowStart": true` on that computer.
 
 ## Usage
 
@@ -267,7 +305,7 @@ Hubs on different computers on one network know nothing of each other either. A 
 - `roots`: folders to scan for git repositories, up to two levels down
 - `work`: a command that prints your orders, lanes and blockers as JSON (see `examples/work-plugin.mjs`), run every 3 minutes. Computers whose plug-in gives the same `queue` name share one list
 
-`machines.json`, on the hub (a separate hub has its own in `~/.agent-hub/hubs/<name>`): `port`, `machines` (`type` is `local`, `ssh`, or `command` with a list that starts a collector some other way), `quietMinutes`, `alerts` and `alertCommand` (see Stuck agents), `search` (see Computers), `networkCommand`, a command of your own that prints what is on your network in place of the hub's own search (see `examples/demo.mjs`), and `runUrl`, the address behind the "Run an agent" link. For full terminals and more kinds of agent, [Codeman](https://github.com/Ark0N/Codeman) can sit beside the hub.
+`machines.json`, on the hub (a separate hub has its own in `~/.agent-hub/hubs/<name>`): `port`, `machines` (`type` is `local`, `ssh`, or `command` with a list that starts a collector some other way), `quietMinutes`, `alerts` and `alertCommand` (see Stuck agents), `phone` (see On your phone), `search` (see Computers), `networkCommand`, a command of your own that prints what is on your network in place of the hub's own search (see `examples/demo.mjs`), and `runUrl`, the address behind the "Run an agent" link. For full terminals and more kinds of agent, [Codeman](https://github.com/Ark0N/Codeman) can sit beside the hub.
 
 ## What to trust
 
@@ -282,7 +320,8 @@ Hubs on different computers on one network know nothing of each other either. A 
 - The page answers only on the computer running the hub. It has no login, so do not expose the port. Other programs and users on that computer can read it.
 - The page shows the last message of each session. That text travels only over your own SSH connections.
 - The hub looks at the network only as described under [Computers](#computers) and [Network](#network). What it finds stays on this computer.
-- The collectors only read, apart from the tasks you start, and do not open key or login files. From `~/.claude.json`, which also holds your account's name and settings, only the plan figures are used. A review reads new files that git does not know yet, except those named above. Git runs with optional locks, hooks, file monitors, network access and a repository's own filter commands turned off (Git LFS stays on, unless the repository adds commands to it).
+- Nothing leaves your computers through the hub itself, except phone alerts once you turn them on (see [On your phone](#on-your-phone)). Agents talk to their own services, as always.
+- The collectors only read, apart from the tasks you start and the notes you change, and do not open key or login files. From `~/.claude.json`, which also holds your account's name and settings, only the plan figures are used. A review reads new files that git does not know yet, except those named above. Git runs with optional locks, hooks, file monitors, network access and a repository's own filter commands turned off (Git LFS stays on, unless the repository adds commands to it).
 - `machines.json` and `collector.json` name commands that run as you. Your work plug-in is your own code: Agent Hub cannot limit what it does.
 
 ## Adding an agent

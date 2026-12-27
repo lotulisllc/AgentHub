@@ -35,7 +35,7 @@ dialog::backdrop{background:#0005}dialog h2{font-size:18px;margin:14px 0 4px}dia
 dialog label{display:block;margin:14px 0 4px;font-weight:600}dialog textarea,dialog select{width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
 .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}button:disabled{opacity:.6;cursor:not-allowed}
 @media(max-width:700px){#shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}nav{flex-direction:row;overflow-x:auto;padding:0 16px 8px}nav button{gap:6px;white-space:nowrap}}
-#filters:not([hidden])~#new{margin-left:0}[hidden]{display:none!important}
+#filters:not([hidden])~#new{margin-left:0}#page td button{white-space:nowrap}dialog textarea.long{height:max(240px,calc(100dvh - 470px))}#panel.wide{width:min(680px,100vw)}[hidden]{display:none!important}
 .turn{border-top:1px solid var(--line);margin-top:14px;padding-top:10px}.turn pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 0}.who{font-size:12px;color:var(--dim)}
 fieldset{border:0;padding:0;margin:14px 0 0}legend{font-weight:600;padding:0;margin-bottom:4px}fieldset label{font-weight:400;margin:4px 0}
 .go-btn{background:var(--go);color:var(--bg);border-color:var(--go);font-weight:600}.msg{margin-top:10px;min-height:1.4em}

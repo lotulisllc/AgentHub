@@ -1,6 +1,6 @@
 // Tasks started from the hub. Each has a folder, <home>/.agent-hub/tasks/<id>, that only this user can read:
 // task.json what was asked for, run.json how it stands, log.jsonl the agent's whole output. A review and a handover are
-// tasks too: what their agent is told is long, so it has a file of its own, input-<turn>.txt.
+// tasks too. What an agent is told beyond the person's own words is long, so it has a file of its own, input-<turn>.txt.
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -33,7 +33,7 @@ export function findAgents(home, own = {}) {
   }
   return out
 }
-export function taskList(home, { agents = {}, knows = () => false, checkout = (p) => p, limit = 3, chat = () => null } = {}) {
+export function taskList(home, { agents = {}, knows = () => false, checkout = (p) => p, limit = 3, chat = () => null, notes = async () => '' } = {}) {
   const root = join(home, '.agent-hub', 'tasks'), cache = new Map()
   const save = (p, o) => { writeFileSync(`${p}.new`, JSON.stringify(o), { mode: 0o600 }); renameSync(`${p}.new`, p) }
   const text = (v) => { if (typeof v !== 'string' || !v.trim()) throw new Error('Write what should be done first'); if (v.length > 50000) throw new Error('That text is too long'); return v }
@@ -94,7 +94,7 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     const verdict = task.from?.kind === 'review' && state === 'done' ? verdictOf(last.answer) : null
     if (state === 'done' && !verdict && (run.refused?.length || asksPerson(last.answer))) state = 'needs you'
     return { id, agent: task.agent, cwd: task.cwd, mode: task.mode, title: task.title, session: run.session || null, state, error: error || null, now: state === 'working' ? run.now || null : null,
-      from: task.from || null, verdict, started: task.createdAt, refused: run.refused || [], last: cardText(last.answer), repeats: state === 'working' ? run.repeats || 0 : 0, turns: run.turns.slice(-6).map((t) => ({ prompt: short(t.prompt, 2000), answer: t.answer || '' })), at: run.endedAt || Math.max(st.mtimeMs, heard(dir)) }
+      from: task.from || null, verdict, notes: task.notes === true, started: task.createdAt, refused: run.refused || [], last: cardText(last.answer), repeats: state === 'working' ? run.repeats || 0 : 0, turns: run.turns.slice(-6).map((t) => ({ prompt: short(t.prompt, 2000), answer: t.answer || '' })), at: run.endedAt || Math.max(st.mtimeMs, heard(dir)) }
   }
   function list(now = Date.now()) {
     const items = [], problems = []
@@ -140,12 +140,13 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     if (mode !== 'read' && mode !== 'edit') throw new Error('Choose what the agent may do')
     await alonein({ id, mode, cwd, anyway })
     room()
+    const kept = await notes(cwd, mode === 'edit') // the project's notes, for an agent that knows nothing of it yet
     mkdirSync(root, { recursive: true, mode: 0o700 })
     const dir = join(root, id)
     try { mkdirSync(dir, { mode: 0o700 }) } catch (e) { if (e.code === 'EEXIST') throw new Error('That task was already started'); throw e }
     const turn = randomUUID()
-    if (input) writeFileSync(join(dir, `input-${turn}.txt`), input, { mode: 0o600 })
-    save(join(dir, 'task.json'), { id, agent, cwd, mode, title: title || short(prompt, 80), from: from || null, ask, before, command: agents[agent], createdAt: Date.now() })
+    if (input || kept) writeFileSync(join(dir, `input-${turn}.txt`), [input || prompt, kept].filter(Boolean).join('\n\n'), { mode: 0o600 })
+    save(join(dir, 'task.json'), { id, agent, cwd, mode, title: title || short(prompt, 80), from: from || null, ask, before, notes: !!kept, command: agents[agent], createdAt: Date.now() })
     save(join(dir, 'run.json'), { state: 'working', turn, session: AGENTS[agent].takesId ? id : null, turns: [{ prompt }], startedAt: Date.now() })
     await launch(dir, turn)
   }

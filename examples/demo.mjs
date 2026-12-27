@@ -14,10 +14,12 @@ const repo = (name, trees, branches = []) => ({ repo: `/work/${name}`, id: name,
 const task = (id, agent, title, cwd, state, min, more) => ({ id, agent, title, cwd: `/work/${cwd}`, mode: 'read', session: id, state, error: null, now: null, refused: [], last: '', at: ago(min), started: ago(min + 4), repeats: 0, from: null, verdict: null, turns: [], ...more })
 const review = (id, agent, min, verdict, last) => task(id, agent, 'Review of dark-mode in bakery-site', 'bakery-site', 'done', min, { verdict, last, from: { kind: 'review', id: '/work/bakery-site', agent: '', title: 'dark-mode', group: 'g' },
   turns: [{ prompt: 'Review 6 changed files on dark-mode, compared with main (148 lines added, 31 removed)', answer: last }] })
+const none = (project) => ({ project, path: `/work/${project}`, text: null, at: null, mark: null, long: false, told: [] })
+const notes = (project, min, told, text) => ({ ...none(project), text, at: ago(min), mark: project, told })
 const DATA = {
   laptop: () => ({
     tasks: [review('r1', 'Codex', 6, 'changes needed', 'Verdict: changes needed\n\n1. Serious. settings.css, line 42: the price text is dark grey on black, so it cannot be read in dark mode. Use the light text colour there too.\n2. Minor. settings.js, line 18: the choice is lost when the page is loaded again. Save it.'), review('r2', 'Mistral', 8, 'ready', 'Verdict: ready\n\nNo problems were found.'),
-      task('h1', 'Claude', 'Sort the cake photos by date', 'photo-album', 'working', 0, { mode: 'edit', now: 'Editing sort.js', from: { kind: 'handoff', source: 'codex', id: 'z', agent: 'Codex', title: 'Sort the cake photos by date', group: null } })],
+      task('h1', 'Claude', 'Sort the cake photos by date', 'photo-album', 'working', 0, { mode: 'edit', notes: true, now: 'Editing sort.js', from: { kind: 'handoff', source: 'codex', id: 'z', agent: 'Codex', title: 'Sort the cake photos by date', group: null } })],
     usage: [{ agent: 'Claude', at: ago(12), limits: [{ name: '5 hours', only: null, used: 46, resets: Date.now() + 2.4 * 3600000 }, { name: 'week', only: null, used: 63, resets: Date.now() + 3.2 * 86400000 }], tokens: { in: 2140000, cached: 38200000, out: 312000, sessions: 6, whole: false } },
       { agent: 'Codex', at: ago(3), limits: [{ name: 'week', only: null, used: 92, resets: Date.now() + 1.3 * 86400000 }], tokens: { in: 860000, cached: 9400000, out: 71000, sessions: 4, whole: false } }, { agent: 'Mistral', at: null, limits: [], tokens: { in: 75000, cached: 340000, out: 16000, sessions: 2, whole: true } }],
     claude: [chat('Claude', 'a', 'Add dark mode to the settings page', 'bakery-site', 'working', 0, { now: 'Editing settings.css' }),
@@ -26,6 +28,29 @@ const DATA = {
     codex: [chat('Codex', 'd', 'Make the search faster', 'recipe-app', 'working', 1, { now: 'Running the search tests' }), chat('Codex', 'e', 'Fix the broken link on the home page', 'bakery-site', 'done', 95, { last: 'The link now goes to the help page. All tests pass.' })],
     mistral: [chat('Mistral', 'f', 'Translate the welcome mail', 'newsletter', 'idle', 52, { last: 'The French and Spanish versions are in the mails folder.' })],
     git: [repo('bakery-site', [['bakery-site', 'dark-mode', 6, 0, 130]], [['faster-menu', false, 3 * day, 'Load the cake menu in one request']]), repo('recipe-app', [['recipe-app', 'main', 0, 2, 200]]), repo('newsletter', [['newsletter', 'main', 3, 0, 2 * day]], [['pdf-export', true, 6 * day, 'Save a newsletter as PDF']])],
+    notes: [notes('bakery-site', 6, ['CLAUDE.md', 'AGENTS.md'], `# Notes for agents
+
+## About this project
+
+- The website of the bakery: cake menu, opening hours, orders.
+
+## Decisions
+
+- 2030-05-02: Colours live in colours.css only. Never write a colour in another file.
+- 2030-05-06: Dark mode follows the visitor's system, with a switch in the settings.
+
+## Rules
+
+- Prices always show two digits after the point.
+
+## Known problems
+
+- The cake menu loads slowly on old phones. The branch faster-menu is for that.
+
+## What is left
+
+- 2030-05-07: The price text cannot be read in dark mode yet.
+`), notes('recipe-app', 200, [], '# Notes for agents\n\n- 2030-05-01: Search uses the small index, not the full text.\n- Run the search tests before every commit.\n'), none('newsletter')],
     docs: [{ project: 'bakery-site', path: '/work/bakery-site', files: [{ name: 'README.md', at: ago(300) }, { name: 'docs/colours.md', at: ago(130) }] }],
     work: { queue: 'demo', problems: [], orders: [{ id: 'CAKE-1', status: 'building', lane: null, title: 'A page for birthday cakes' }, { id: 'CAKE-2', status: 'pending', lane: null, title: 'Show the opening hours' }, { id: 'CAKE-3', status: 'pending', lane: null, title: 'Photos of the new cupcakes' }, { id: 'BREAD-7', status: 'pending', lane: null, title: 'Share a recipe with a friend' }],
       lanes: [], blocked: [{ what: 'The cupcakes are not photographed yet', waiters: ['CAKE-3'], at: ago(45) }] } }),
@@ -33,6 +58,7 @@ const DATA = {
     claude: [chat('Claude', 'g', 'Write tests for the cake photo importer', 'cake-photos', 'working', 0, { now: 'Running npm test' }), chat('Claude', 'h', 'Clean up old thumbnails', 'cake-photos', 'done', 190, { last: 'Removed 212 unused files, after a list you approved.' })],
     codex: [chat('Codex', 'i', 'Upgrade the build tools', 'cake-photos-build', 'working', 22, { now: 'Running npm install' })], mistral: [],
     git: [repo('cake-photos', [['cake-photos', 'importer-tests', 4, 1, 75], ['cake-photos-build', 'new-build', 11, 0, day]])],
+    notes: [none('cake-photos')],
     docs: [{ project: 'cake-photos', path: '/work/cake-photos', files: [{ name: 'README.md', at: ago(75) }] }], work: null }),
 }
 const HEALTH = {
@@ -40,5 +66,5 @@ const HEALTH = {
   desktop: { system: 'Ubuntu 24.04', node: '22.14.0', hub: '', up: ago(31 * day), cores: 24, cpu: 80, memory: { total: 64 * GB, used: 41 * GB }, disk: { total: 1900 * GB, free: 730 * GB }, battery: null },
 }
 const now = () => { say({ type: 'data', source: 'health', data: HEALTH[which] }); for (const [source, d] of Object.entries({ tasks: [], usage: [], ...DATA[which]() })) say({ type: 'data', source, data: source === 'work' ? d : { items: d, problems: [] } }) }
-say({ type: 'hello', host: which, platform: 'darwin', agents: ['Claude', 'Codex', 'Mistral'], canStart: ['Claude', 'Codex', 'Mistral'], limits: { usage: 60000, tasks: 60000, health: 60000, claude: 60000, codex: 60000, mistral: 60000, git: 60000, docs: 60000, work: 60000 } })
+say({ type: 'hello', host: which, platform: 'darwin', agents: ['Claude', 'Codex', 'Mistral'], canStart: ['Claude', 'Codex', 'Mistral'], limits: { usage: 60000, tasks: 60000, health: 60000, claude: 60000, codex: 60000, mistral: 60000, git: 60000, docs: 60000, notes: 60000, work: 60000 } })
 now(); setInterval(now, 10000); setInterval(() => say({ type: 'beat' }), 2000); process.stdin.on('end', () => process.exit()).resume()

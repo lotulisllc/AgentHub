@@ -6,21 +6,24 @@ const AGAIN = 30 * 60000 // something gone for this long is news when it comes b
 /**
  * Returns a function to call every few seconds with the cards and computers; it gives the cards to tell about.
  * Told once each, after two sightings in a row. What was already so when the hub first read a source is not news.
+ * `of` gives a card's alert, or nothing when that card is no news. `open`: what stood open at the start is news too, but not what was done.
+ * `say` decides about an alert: true tells it, false keeps it for later, null forgets it.
  */
-export function newsWatcher() {
+export function newsWatcher(of = (c) => c.alert, open = false) {
   const known = new Map(), read = new Set()
   let pass = 0, last = 0, hold = 0
-  return (list, all, now = Date.now()) => {
+  return (list, all, now = Date.now(), say = () => true) => {
     if (last && now - last > 60000) hold = now + 60000 // this computer slept: agents need a moment to go on
     last = now; pass += 1
     const first = new Set()
     for (const m of all) for (const s of [...AGENTS, 'git', 'usage']) { const k = `${m.id}|${s}`; if (fresh(m, s) && !read.has(k)) { read.add(k); first.add(k) } }
     const news = []
     for (const c of list) {
-      if (!c.alert || c.off) continue
-      const id = `${c.key}|${c.state}|${c.alert.id}`, old = known.get(id)
-      const k = old ? { ...old, seen: old.pass === pass - 1 ? old.seen + 1 : 1, pass, at: now } : { seen: 1, pass, at: now, told: c.alert.from.some((f) => first.has(f)) }
-      if (!k.told && k.seen >= 2 && now >= hold) { k.told = true; news.push(c) }
+      const alert = c.off ? null : of(c); if (!alert) continue
+      const id = `${c.key}|${c.state}|${alert.id}`, old = known.get(id)
+      const k = old ? { ...old, seen: old.pass === pass - 1 ? old.seen + 1 : 1, pass, at: now } : { seen: 1, pass, at: now, told: (!open || !!alert.done) && alert.from.some((f) => first.has(f)) }, tell = say(alert)
+      if (tell === null) k.told = true
+      if (!k.told && tell && k.seen >= 2 && now >= hold) { k.told = true; news.push(c) }
       known.set(id, k)
     }
     for (const [id, k] of known) if (now - k.at > AGAIN) known.delete(id)

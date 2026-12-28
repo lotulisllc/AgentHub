@@ -9,15 +9,17 @@ import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { AGENTS, ago, cards, checkoutOf, count, data, folder, fresh, limits, places, same, sessions, until, writersIn } from '../hub/cards.mjs'
 import { clean, enlist, examine, isHost, prepare } from '../hub/computers.mjs'
-import { VERSION, swarm as called, hubDir, isHub, isName, makeHub, namedHubs, settings, top } from '../hub/config.mjs'
+import { VERSION, swarm as called, hubDir, isHub, isName, makeHub, namedHubs, plistOf, service as serviceName, settings, top } from '../hub/config.mjs'
 import { addAI, aisNow, modelsHere, removeAI } from '../collector/ais.mjs'
 import { GENERAL, KINDS, alive, askBoard, boardText, boards, filesIn, handle, placeOf, stand, tellRead, threadOf, besides } from '../collector/board.mjs'
 import { hooksOf, setHooks } from '../collector/hooks.mjs'
 import { link, linkOf } from '../collector/team.mjs'
 import { findAgents } from '../collector/tasks.mjs'
-import { run } from '../collector/util.mjs'
+import { alone, run } from '../collector/util.mjs'
 import { buildMac } from '../windows/app.mjs'
 import { EDITORS, findEditor, installIn, openIn } from '../windows/editor.mjs'
+import { back, lock, look, newer, noted, put, tryOut } from '../hub/update.mjs'
+import { dataDir } from '../collector/names.mjs'
 
 const HELP = `swarm ${VERSION}: see and run your coding agents on all your computers
 
@@ -62,6 +64,9 @@ const HELP = `swarm ${VERSION}: see and run your coding agents on all your compu
         --at <folder>          where Swarm is on it, if it is not found
         --command <command>    how to start its collector, if it is not found (Windows)
   swarm doctor                            Say what does not work and how to put it right
+  swarm update [--check]                  Get the newest Swarm and restart the hub. Running tasks go on. When the new one does not
+                                          start, the old one comes back. --check only says whether there is one
+  swarm restart                           Stop the hub and start it again. Running tasks go on
   swarm quit                              Stop the hub. Running tasks go on
   swarm --hub <name> [any of these]       A separate hub with its own computers and page. Made the first time you open it
   swarm hubs                              The hubs on this computer
@@ -82,7 +87,7 @@ if (which >= 0) {
   if (!name || !isName(name)) { console.error('Use: swarm --hub <name>, with small letters, digits and "-"'); process.exit(1) }
   process.env.SWARM_NAME = name; delete process.env.SWARM_CONFIG; delete process.env.SWARM_PORT
 }
-const { values: opt, positionals: [cmd = 'open', ...rest] } = (() => { try { return parseArgs({ args: argv, allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, 'no-open': { type: 'boolean' }, in: { type: 'string' }, edit: { type: 'boolean' }, anyway: { type: 'boolean' }, wait: { type: 'boolean' }, later: { type: 'boolean' }, after: { type: 'string' }, uncommitted: { type: 'boolean' }, name: { type: 'string' }, at: { type: 'string' }, command: { type: 'string' }, model: { type: 'string' }, server: { type: 'string' }, edits: { type: 'string' }, reads: { type: 'string' }, prompt: { type: 'string' }, kind: { type: 'string' }, reply: { type: 'string' }, order: { type: 'string' }, files: { type: 'string' }, as: { type: 'string' }, general: { type: 'boolean' } } }) } catch (e) { console.error(e.message); process.exit(1) } })()
+const { values: opt, positionals: [cmd = 'open', ...rest] } = (() => { try { return parseArgs({ args: argv, allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, 'no-open': { type: 'boolean' }, in: { type: 'string' }, edit: { type: 'boolean' }, anyway: { type: 'boolean' }, wait: { type: 'boolean' }, later: { type: 'boolean' }, after: { type: 'string' }, uncommitted: { type: 'boolean' }, name: { type: 'string' }, at: { type: 'string' }, command: { type: 'string' }, model: { type: 'string' }, server: { type: 'string' }, edits: { type: 'string' }, reads: { type: 'string' }, prompt: { type: 'string' }, kind: { type: 'string' }, reply: { type: 'string' }, order: { type: 'string' }, files: { type: 'string' }, as: { type: 'string' }, general: { type: 'boolean' }, check: { type: 'boolean' }, to: { type: 'string' } } }) } catch (e) { console.error(e.message); process.exit(1) } })()
 const { cfg, port, path: cfgPath, name: hubIs } = await (async () => {
   try {
     const name = process.env.SWARM_NAME
@@ -99,7 +104,8 @@ async function hub() {
   try { const o = await r.json(); return isHub(o) && Number.isInteger(o.pid) && o.settings === cfgPath ? o : false } catch { return false }
 }
 const OTHER = `Something else answers on port ${port}: an older Swarm, one with other settings, or another program. Stop it, or set another "port" in ${cfgPath}`
-async function start() {
+/** `sure`: one that does not answer in time is stopped, so that it does not stand in the way of the next. */
+async function start(sure) {
   const now = await hub()
   if (now === false) fail(OTHER)
   if (now) return now
@@ -110,7 +116,8 @@ async function start() {
   let ended = false
   const child = spawn(process.execPath, [join(top, 'hub', 'server.mjs')], { cwd: homedir(), env, detached: true, windowsHide: true, stdio: ['ignore', out, out] })
   child.on('error', () => { ended = true }).on('exit', () => { ended = true }); child.unref()
-  for (let i = 0; i < 100; i += 1) { const h = await hub(); if (h) return h; if (ended) break; await wait(100) }
+  for (const until = Date.now() + 25000; Date.now() < until;) { const h = await hub(); if (h) return h; if (ended) break; await wait(100) }
+  if (sure && !ended) { child.kill('SIGKILL'); for (let i = 0; i < 20 && !ended; i += 1) await wait(100) }
   return fail(`The hub did not start. ${cleanLines(readFileSync(log, 'utf8')).trim().split('\n').pop() || `See ${log}`}`)
 }
 /** Asks the running hub to end, once its process is seen to be the hub, and waits until it has. */
@@ -120,10 +127,10 @@ async function end(h) {
   for (let i = 0; i < 80; i += 1) { await wait(100); const n = await hub(); if (!n || n.pid !== h.pid) return }
   fail(`The hub (process ${h.pid}) did not stop`)
 }
-async function restart(h) {
+async function restart(h, sure) {
   await end(h)
-  if (!h.atLogin) return start()
-  for (let i = 0; i < 150; i += 1) { const n = await hub(); if (n) return n; await wait(200) } // macOS starts it again
+  if (!h.atLogin) return start(sure)
+  for (const until = Date.now() + 30000; Date.now() < until;) { const n = await hub(); if (n) return n; await wait(200) } // macOS starts it again
   return fail(`macOS has not started the hub again. Try: ${swarm} service install`)
 }
 const netNow = async () => (await fetch(`${base}/api/network`, { signal: AbortSignal.timeout(10000) })).json(), queueNow = async () => (await netNow()).queue
@@ -460,6 +467,65 @@ async function quit() {
   if (h.atLogin) fail(`macOS keeps this hub running. To stop it: ${swarm} service remove`)
   await end(h); say('The hub has stopped. Tasks that were running go on')
 }
+/** Stops the hub and starts it with the files as they are now. */
+async function again() {
+  const h = await hub(); let n = null
+  // One that macOS keeps running may hang or end again and again: macOS is told to begin it anew.
+  if (!h && mac && existsSync(plistOf(serviceName())) && (await run('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${serviceName()}`], { timeout: 20000 })).ok) for (const until = Date.now() + 30000; !n && Date.now() < until;) { await wait(200); n = await hub() }
+  if (!n) { if (h === false) fail(OTHER); n = h ? await restart(h, true) : await start(true) }
+  await wait(1500)
+  const still = await hub(), well = n.version === VERSION && still
+  if (!well && still === false && !n.atLogin && (win || /server\.mjs/.test((await run('ps', ['-o', 'command=', '-p', String(n.pid)], { timeout: 5000 })).out))) try { process.kill(n.pid, 'SIGKILL'); await wait(300) } catch { /* it has ended */ } // it hangs, and would stand in the way of the next
+  if (!well) fail(`The hub did not stay up. See ${log}`)
+  say(`Swarm ${VERSION} is running: ${shown}`)
+}
+/** The app and the editors' extension are made anew where they are already, so that they fit the new version. */
+async function renew() {
+  if (mac && existsSync(join(process.env.SWARM_APPS || join(homedir(), 'Applications'), `Swarm${hubIs ? ` ${hubIs}` : ''}.app`))) { const b = await buildMac(); if (b.error) say(b.error) }
+  for (const id of hubIs ? [] : Object.keys(EDITORS)) if (existsSync(join(dataDir(homedir()), `${id}.json`)) && findEditor(id)) { const r = await installIn(id); if (r.error) say(r.error) }
+}
+/** The hubs that run from this folder: [{ name, version }], the main one without a name. */
+async function running() {
+  const all = await Promise.all(['', ...namedHubs().map((h) => h.name)].map(async (name) => {
+    try { const s = settings(name), o = await (await fetch(`http://127.0.0.1:${s.port}/config`, { signal: AbortSignal.timeout(4000) })).json(); return isHub(o) && o.settings === s.path && (!o.folder || o.folder === top) ? [{ name, version: o.version }] : [] } catch { return [] }
+  })); return all.flat()
+}
+/** `to`: the version that was shown on the page, whose button this is. The page reads there how it went. */
+async function update({ check, to }) {
+  const did = { at: Date.now(), from: VERSION, to: VERSION, error: null }
+  try { await getNewest(did, check, to) } catch (e) { if (to || did.begun) { delete did.begun; did.error = clean(e.message).slice(0, 600); noted(did) } fail(e.message) }
+}
+async function getNewest(did, check, to) {
+  const BUSY = 'Swarm is being updated already', unchanged = () => { if (JSON.parse(readFileSync(join(top, 'package.json'), 'utf8')).version !== VERSION) throw new Error('Swarm was updated by something else just now. Look again') }
+  // Each hub is started anew by the files that are there then, not by this program, which is of the old version.
+  const own = (name, ...words) => { const env = { ...process.env }; delete env.SWARM_NAME; return run(process.execPath, [join(top, 'bin', 'swarm.mjs'), ...(name ? ['--hub', name] : []), ...words], { env, timeout: words[0] === 'renew' ? 400000 : 90000 }) }
+  const found = await look({ sha: to || null })
+  if (!newer(found.latest, VERSION)) {
+    const behind = async () => (await running()).filter((h) => newer(VERSION, h.version)) // its files were brought up to date by hand, and it still runs with the old ones
+    const old = check ? [] : await behind()
+    if (old.length) await alone(lock(), BUSY, async () => { unchanged(); for (const h of await behind()) { did.from = h.version; const r = await own(h.name, 'restart'); if (!r.ok) throw new Error(`Swarm ${VERSION} is in place, but it did not start: ${r.err}`) } noted(did) })
+    if (old.length) { for (const name of ['', ...namedHubs().map((h) => h.name)]) await own(name, 'renew') }
+    say(`Swarm ${VERSION} is the newest version${old.length ? '. The hub has restarted with it' : ''}`); return
+  }
+  did.to = found.latest
+  say(`Swarm ${found.latest} is there. This is ${VERSION}`); for (const n of found.news) say(`\n${n.version}\n${n.lines.map((l) => `  - ${cleanLines(l)}`).join('\n')}`)
+  if (check) { if (found.stop) say(`\nIt cannot be put in by itself. ${found.stop}`); return }
+  if (found.stop) throw new Error(found.stop)
+  did.begun = true
+  await alone(lock(), BUSY, async () => {
+    // Looked at once more: until now something else could change this folder.
+    unchanged(); const { from, branch, stop } = await look({ sha: found.sha }); if (stop) throw new Error(stop)
+    const hubs = (await running()).map((h) => h.name), begun = []; say('\nGetting it'); await put(found.sha)
+    // It is tried out beside the hubs first, so that one that does not work at all does not stop them.
+    let wrong = await tryOut(found.latest).catch((e) => e.message || 'it could not be tried out'); if (!wrong) for (const name of hubs) { begun.push(name); const r = await own(name, 'restart'); if (!r.ok) { wrong = r.err; break } }
+    if (wrong) {
+      try { await back(from, found.sha, branch) } catch (e) { throw new Error(`Swarm ${found.latest} did not start (${wrong}), and the old files could not be put back: ${e.message}`) }
+      const still = []; for (const name of begun) { const r = await own(name, 'restart'); if (!r.ok) still.push(r.err) }
+      throw new Error(`Swarm ${found.latest} did not start, so ${VERSION} is back. ${still.length ? `It could not be started again: ${still[0]}` : `What went wrong: ${wrong}`}`)
+    }
+    delete did.begun; noted(did); say(`Swarm ${found.latest} is in place.${hubs.length ? ' The hub has restarted with it' : ''}`); for (const name of ['', ...namedHubs().map((h) => h.name)]) await own(name, 'renew')
+  })
+}
 async function service(what) {
   if (!['install', 'remove', 'status'].includes(what)) fail('Use: swarm service install, remove or status')
   if (process.platform !== 'darwin') fail('This is for macOS. Elsewhere, start "npm start" from your own service manager')
@@ -470,7 +536,7 @@ async function service(what) {
 
 try {
   // An option that does nothing here is refused, so that a misplaced one is noticed.
-  const takes = { open: ['no-open'], status: ['json'], run: ['in', 'edit', 'anyway', 'wait', 'later', 'after'], review: ['in', 'uncommitted', 'wait'], usage: ['json'], add: ['name', 'at', 'command'], ai: ['model', 'server', 'edits', 'reads', 'prompt'], board: Object.keys(opt) }[cmd] || []
+  const takes = { open: ['no-open'], status: ['json'], run: ['in', 'edit', 'anyway', 'wait', 'later', 'after'], review: ['in', 'uncommitted', 'wait'], usage: ['json'], add: ['name', 'at', 'command'], ai: ['model', 'server', 'edits', 'reads', 'prompt'], board: Object.keys(opt), update: ['check', 'to'] }[cmd] || []
   if (opt.version) say(VERSION)
   else if (opt.help || cmd === 'help') say(HELP)
   else {
@@ -490,6 +556,9 @@ try {
     else if (cmd === 'add') await add(rest[0], opt)
     else if (cmd === 'doctor') await doctor()
     else if (cmd === 'quit') await quit()
+    else if (cmd === 'restart') await again()
+    else if (cmd === 'update') await update(opt)
+    else if (cmd === 'renew') await renew()
     else if (cmd === 'hubs') await listHubs()
     else if (cmd === 'service') await service(rest[0])
     else fail(`There is no command "${clean(cmd)}". See: swarm help`)

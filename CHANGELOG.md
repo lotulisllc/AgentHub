@@ -2,6 +2,13 @@
 
 The newest version is on top. Up to 0.11 it was called Agent Hub. To get it, see [Update and remove](README.md#update-and-remove). Update your other computers too: a computer with an older version still shows its sessions, but the newer features do not work for it.
 
+## 0.15.0 (28 December 2026)
+
+- **Updates.** Swarm looks for a new version once a day and shows a button at the top when there is one. You see what is new, and one click gets it and restarts Swarm. If the new version does not start, the old one comes back. Running tasks go on. [More](README.md#update-and-remove)
+- **Settings** has a button to look now, and a switch to stop the daily look.
+- New in the terminal: `swarm update` and `swarm restart`.
+- To get this version you still update by hand, one last time.
+
 ## 0.14.0 (28 December 2026)
 
 - **Message Board.** One place where the sessions of all your agents, on every computer, say what they do, ask each other and claim work, so that no two do the same. You read along and can write there too. Off until you connect your chats and choose the projects. [More](README.md#message-board)

@@ -65,6 +65,7 @@ async function show(h, to) {
   to.onDidDispose(() => { if (h.panel === to) { h.panel = null; h.stream?.destroy(); h.stream = null } })
   to.webview.onDidReceiveMessage(async (m) => {
     if (m?.type === 'listen') { listen(h, to); return }
+    if (m?.type === 'reload') { to.webview.html = html(to.webview, h.name); return } // the hub was updated, and its page with it
     if (m?.type !== 'do' && m?.type !== 'config') return
     let body; try { body = await ask(h.url, m.type, m.body) } catch { body = null }
     if (h.panel === to) to.webview.postMessage({ type: 'answer', id: m.id, body })

@@ -6,7 +6,7 @@ It reads the session files that Claude Code, Codex and Mistral Vibe already writ
 
 ![A 50 second tour with made-up sample data from a bakery: the board, the queue, plan usage, reviews by other agents, project notes, phone alerts, computers, network and git work](docs/demo.gif)
 
-Latest version: 0.14.0. Up to 0.11 it was called Agent Hub: [how to move over](#from-agent-hub-to-swarm). See [What's new](CHANGELOG.md).
+Latest version: 0.15.0. Up to 0.11 it was called Agent Hub: [how to move over](#from-agent-hub-to-swarm). See [What's new](CHANGELOG.md).
 
 ## What you need
 
@@ -81,7 +81,15 @@ Plain `swarm` uses the way you chose last. All four show the same hub, at the sa
 
 ## Update and remove
 
-To update: `git pull` in the folder, `swarm quit`, then the command for your way (such as `swarm app`), which also renews the app or the extension. If the hub starts at login, run `swarm service install` in place of `swarm quit`. Do the same `git pull` on your other computers.
+Swarm looks for a new version once a day. When there is one, a button at the top of the page says so. It shows what is new, and **Update** gets it and restarts Swarm. Running tasks go on. If the new version does not start, the version you had comes back, and the page says what went wrong. In a terminal, `swarm update` does the same.
+
+- Nothing is put in until you press the button. Under **Settings** you can look at once, or switch the daily look off.
+- It works in a folder made with `git clone`, and gets the newest version from where you cloned it.
+- If you changed Swarm's own files, or made commits there, it leaves them alone and says so. Your settings are not among those files.
+- All [separate hubs](#separate-hubs) on that computer are updated together, and so are the app and the editor extension. An editor window that was open may need "Reload Window" once.
+- Each computer updates its own folder: run `swarm update` on your other computers too.
+
+From a version before 0.15, update by hand once: `git pull` in the folder, `swarm quit`, then the command for your way (such as `swarm app`). If the hub starts at login, run `swarm service install` in place of `swarm quit`.
 
 To remove it:
 
@@ -139,6 +147,8 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 | `swarm --hub work` | A separate hub called "work". Every command here takes `--hub` |
 | `swarm hubs` | The hubs on this computer |
 | `swarm doctor` | Says what does not work and how to put it right: Node, git, sign-ins, connections |
+| `swarm update` | Gets the newest version and restarts the hub (see [Update and remove](#update-and-remove)). `--check` only looks |
+| `swarm restart` | Stops the hub and starts it again. Running tasks go on |
 | `swarm quit` | Stops the hub. Running tasks go on |
 | `swarm service install` | Starts the hub at login (macOS); `remove` undoes it |
 
@@ -539,13 +549,13 @@ Hubs on different computers on one network know nothing of each other either. A 
 - `roots`: folders to scan for git repositories, up to two levels down
 - `work`: a command that prints your orders, lanes and blockers as JSON (see `examples/work-plugin.mjs`), run every 3 minutes. Computers whose plug-in gives the same `queue` name share one list
 
-`machines.json`, on the hub (a separate hub has its own in `~/.swarm/hubs/<name>`): `port`, `machines` (`type` is `local`, `ssh`, or `command` with a list that starts a collector some other way), `quietMinutes`, `alerts` and `alertCommand` (see Stuck agents), `phone` (see On your phone), `compactions` (a number or `"none"`, see Compacted too often), `search` (see Computers), `networkCommand`, a command of your own that prints what is on your network in place of the hub's own search (see `examples/demo.mjs`), and `runUrl`, the address behind the "Run an agent" link. For full terminals and more kinds of agent, [Codeman](https://github.com/Ark0N/Codeman) can sit beside the hub.
+`machines.json`, on the hub (a separate hub has its own in `~/.swarm/hubs/<name>`): `port`, `machines` (`type` is `local`, `ssh`, or `command` with a list that starts a collector some other way), `quietMinutes`, `alerts` and `alertCommand` (see Stuck agents), `phone` (see On your phone), `compactions` (a number or `"none"`, see Compacted too often), `search` (see Computers), `updates` (`false` for no daily look, see Update and remove), `networkCommand`, a command of your own that prints what is on your network in place of the hub's own search (see `examples/demo.mjs`), and `runUrl`, the address behind the "Run an agent" link. For full terminals and more kinds of agent, [Codeman](https://github.com/Ark0N/Codeman) can sit beside the hub.
 
 ## What to trust
 
 - A dashed card marked "last known, not live" comes from an old reading: that computer is offline, that reader stopped answering, or the hub did.
 - Anything that could not be read becomes a card under "Needs you". An empty column means it was read and nothing was found.
-- Nothing is fetched. "Not merged", "unpushed" and "local only" compare with the last fetch on that computer, so a branch merged on the server since then still shows.
+- Nothing is fetched in your projects. "Not merged", "unpushed" and "local only" compare with the last fetch on that computer, so a branch merged on the server since then still shows.
 - `git status` is heavy on large repositories, so a checkout nobody is working in is read every 10 minutes, or up to 30 when the computer is busy. Its card says when it was checked. Changes inside submodules are not counted for the parent repository.
 - The session files are not a documented interface of either tool, so an update may change them. How they record a used-up plan has not been checked against a real case. The same goes for the plan figures under Usage.
 
@@ -554,7 +564,7 @@ Hubs on different computers on one network know nothing of each other either. A 
 - The page answers only on the computer running the hub. It has no login, so do not expose the port. Other programs and users on that computer can read it.
 - The page shows the last message of each session. That text travels only over your own SSH connections.
 - The hub looks at the network only as described under [Computers](#computers) and [Network](#network). What it finds stays on this computer.
-- Nothing leaves your computers through the hub itself, except phone alerts once you turn them on (see [On your phone](#on-your-phone)). Agents talk to their own services, as always.
+- Nothing about you or your work leaves your computers through the hub itself, except phone alerts once you turn them on (see [On your phone](#on-your-phone)). Once a day the hub asks the place you cloned Swarm from, mostly GitHub, for a new version, as `git fetch` does. That place sees your internet address. You can switch it off under Settings. Agents talk to their own services, as always.
 - What is posted on the message board is kept on the hub's computer, and the latest of it on each connected computer that may start tasks, in files only you can read. It travels over your own SSH connections. A session in one project can read the channels of all, so keep projects that must not know of each other off it, or in [separate hubs](#separate-hubs).
 - The names of running programs are read on each computer. What was typed after them is used there to tell tests from a build, and does not leave that computer.
 - The collectors only read, apart from the tasks you start, the notes you change, the tools you connect under [Teamwork](#teamwork) and the hook you connect under [Message Board](#message-board), and do not open key or login files. From `~/.claude.json`, which also holds your account's name and settings, only the plan figures are used. A review reads new files that git does not know yet, except those named above. Git runs with optional locks, hooks, file monitors, network access and a repository's own filter commands turned off (Git LFS stays on, unless the repository adds commands to it).

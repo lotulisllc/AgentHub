@@ -277,6 +277,26 @@ async function teamAsk(body, control, done) {
 let teamTry = 0 // drawn again after each press, so that a choice that was refused goes back
 let stopSure = 0
 
+let began = 0 // when the update was begun that this page waits for, here or on another page
+/** A newer Swarm: what is new in it, and the button that gets it. This page loads itself again once the new one runs. */
+function openUpdate() {
+  if (began && !net?.update?.updating && net?.update?.did?.at >= began) began = 0
+  const detail = el('div'), acts = el('div', 'acts'), say = el('div', 'msg'); say.setAttribute('role', 'status')
+  const go = button('Update', async () => { const at = Date.now(); if (await act({ do: 'update', id: net.update.sha }, say, go)) { began = at; say.textContent = '' } live() }, 'go-btn')
+  acts.append(go)
+  const live = () => {
+    const u = net?.update; if (u?.updating) began ||= Date.now() - 10000
+    const late = began && Date.now() - began > 180000, failed = u?.did?.error && (began ? u.did.at >= began : u.did.to === u.latest) ? u.did.error : late ? 'It is not known how it went. Try again, or run "swarm update" in a terminal' : null, busy = !failed && began > 0
+    go.disabled = busy || !u?.latest || !!u.stop; go.textContent = failed ? 'Try again' : 'Update'; go.hidden = !u?.latest || !!u.stop
+    refill(detail, [u?.latest, u?.news, u?.stop, busy, failed], () => !u?.latest ? [el('p', '', 'There is no newer version now.')] : [
+      el('p', 'dim', `This is ${net.version}`), failed ? el('p', 'bad', failed) : null, busy ? el('p', 'go', 'Getting it. Swarm restarts, and this page comes back by itself, mostly within a minute. Running tasks go on.') : null, u.stop ? el('p', 'ask', u.stop) : null,
+      ...u.news.flatMap((n) => [el('h3', '', u.news.length > 1 ? `New in ${n.version}` : 'What is new'), el('ul', '', ...n.lines.map((l) => el('li', '', l)))]),
+      busy || u.stop ? null : el('p', 'dim', 'Swarm restarts for this, and running tasks go on. If the new version does not start, this one comes back. Update your other computers too: "swarm update" in a terminal there.')])
+  }
+  panel(`Swarm ${net?.update?.latest || ''}`.trim(), detail, acts, say); shown = { live }; live()
+}
+$('update').onclick = openUpdate
+
 // Alerts on a phone.
 $('phone').onclick = () => {
   const top = el('div'), low = el('div'), acts = el('div', 'acts'), say = el('div', 'msg'), boxes = el('fieldset'); say.setAttribute('role', 'status')
@@ -407,6 +427,16 @@ function projects(all) {
   }
   return [...P.values()].sort((a, b) => b.at - a.at)
 }
+/** The part of Settings about new versions. */
+function updateLines() {
+  const u = net?.update; if (!u) return []
+  const own = el('input'), look = button('Check now', () => teamAsk({ do: 'newest' }, look, 'Looked just now')), at = u.did && !u.did.error && u.did.to === net.version ? `This is ${net.version}, put in place ${past(u.did.at)}.` : `This is ${net.version}.`
+  own.type = 'checkbox'; own.checked = u.on; own.id = 'f-updates'; own.onchange = () => teamAsk({ do: 'updates', options: own.checked ? 'on' : 'off' }, own, 'Saved'); look.disabled = u.busy
+  const l = el('label', '', own, ' Look for a new version once a day'); l.htmlFor = own.id
+  return [el('h3', '', 'New versions'), el('p', u.latest ? 'go' : '', u.latest ? `Swarm ${u.latest} is there. This is ${net.version}.` : u.error || !u.checked ? at : `${at} It is the newest.`), u.error ? el('p', 'ask', `The last look did not work. ${u.error}`) : '',
+    el('div', 'acts', u.latest ? button('See what is new', openUpdate, 'go-btn') : null, look), el('div', 'setting', l),
+    el('p', 'dim', `Swarm asks the place it was cloned from, mostly GitHub, and sends nothing about you or your work. Nothing is put in until you press Update.${u.checked ? ` Last looked ${past(u.checked)}.` : ''}`)]
+}
 const PAGES = {
   Agents: (all) => [el('div', 'dim', 'Every AI that can work for you, on each computer. Standard ones are found by themselves once they are installed. You can add models that run on your own computer, and any other AI that has a command.'), teamSaid ? el('div', teamSaid[0], teamSaid[1]) : '', ...all.filter((m) => !m.off).flatMap((m) => {
     const list = sess(m), open = list.filter((s) => !s.over).sort((a, b) => b.at - a.at), ai = data(m, 'ai'), may = !!(m.online && m.canStart && fresh(m, 'ai')), n = (name, of) => of.filter((s) => s.agent === name).length || ''
@@ -490,7 +520,7 @@ const PAGES = {
       el('div', 'setting', ...field('Tell me when a session was compacted', s)),
       el('p', 'dim', 'One time before that, its card says so. At the limit it moves to Needs you, where you can continue in a fresh session that is told what happened so far, or let it go on. Nothing is stopped by itself: a chat that is full and may not be compacted cannot answer at all.'),
       el('p', 'dim', 'Claude and Codex write down when they compact. For other agents this is not known.'),
-      el('h3', '', 'Phone alerts'), el('p', '', net?.phone ? 'They are on.' : 'They are off.'), button('Open phone alerts', () => $('phone').click())]
+      el('h3', '', 'Phone alerts'), el('p', '', net?.phone ? 'They are on.' : 'They are off.'), button('Open phone alerts', () => $('phone').click()), ...updateLines()]
   },
   Docs: (all) => [el('div', 'dim', 'The newest Markdown documents in each project.'), ...all.flatMap((m) => [...unread(m, 'docs'), old(m, 'docs'), ...(data(m, 'docs')?.items || []).flatMap((d) => [el('h3', '', all.length > 1 ? `${d.project} on ${m.name}` : d.project), table(['Document', 'Changed'], d.files.map((f) => [f.name, ago(f.at)]))])])],
 }
@@ -611,6 +641,7 @@ function draw() {
   const n = { 'Message Board': newTopics() || undefined, Computers: all.filter((m) => m.online).length || undefined, Network: net?.items.length || undefined, Tasks: every.filter((c) => c.col !== 'done').length, Agents: all.flatMap(sess).filter((s) => !s.over).length }
   sync($('nav'), VIEWS.map((v) => ({ key: v, make: () => { const b = el('button', '', v, el('span')); b.onclick = () => { goTo(slug(v)) }; return b }, fill: (b) => { b.lastChild.textContent = n[v] ?? ''; if (v === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current') } })))
   const board = view === 'Tasks'
+  const fresher = net?.update?.latest, up = $('update'); up.hidden = !fresher; up.textContent = net?.update?.updating ? 'Updating' : `Update to ${fresher}`
   const q = net?.queue, pause = $('pause'); pause.hidden = !board || !q || (!q.items.length && !q.paused); pause.textContent = q?.paused ? 'Go on with the queue' : 'Pause the queue'; pause.className = q?.paused ? 'go-btn' : ''
   $('board').hidden = $('filters').hidden = !board; $('stations').hidden = view !== 'Computers'; $('network').hidden = view !== 'Network'; $('talk').hidden = view !== 'Message Board'; $('page').hidden = !PAGES[view]
   drawTools(view)
@@ -619,9 +650,9 @@ function draw() {
     for (const [id] of STATIONS) { const mine = list.filter((c) => c.col === id), { n: total, box } = bays.get(id); total.textContent = mine.length; sync(box, [...mine.map(stationItem), ...(mine.length ? [] : [noteItem(!net ? 'Connecting' : id === 'found' ? net.busy ? 'Looking' : 'No other computers were found' : id === 'on' ? 'None yet. Choose one under Found' : 'None')])]) }
   } else {
     // These have buttons, so they are drawn again only when they say something else: a press or the focus is not lost.
-    const y = $('page').scrollTop, of = { Notes: ['notes', 'git'], Teamwork: ['team', 'git', 'tasks'], Agents: ['ai'], Settings: [] }[view], sig = of ? [view, view === 'Settings' && [net?.compactions?.limit, !!net?.phone], Math.floor(Date.now() / 60000), teamSaid, teamTry, stopSure, view === 'Agents' && all.map((m) => sess(m).map((s) => [s.id, s.agent, s.title, s.state, ago(s.at)])), all.map((m) => [m.id, m.name, m.online, m.off, m.reads, m.canStart, of.map((s) => [s === 'git' ? 0 : s === 'tasks' ? sessions(m, s).filter((t) => t.from?.kind === 'asked').map((t) => [t.id, t.state, t.title]) : data(m, s), m.sources[s]?.error, fresh(m, s)])])] : [view, Math.random()]
-    const at = [...$('page').querySelectorAll('button,select')].indexOf(document.activeElement)
-    refill($('page'), sig, () => [el('h2', '', view), ...PAGES[view](all)]); $('page').scrollTop = y; if (at >= 0 && !$('page').contains(document.activeElement)) $('page').querySelectorAll('button,select')[at]?.focus()
+    const y = $('page').scrollTop, of = { Notes: ['notes', 'git'], Teamwork: ['team', 'git', 'tasks'], Agents: ['ai'], Settings: [] }[view], sig = of ? [view, view === 'Settings' && [net?.compactions?.limit, !!net?.phone, net?.update, net?.version], Math.floor(Date.now() / 60000), teamSaid, teamTry, stopSure, view === 'Agents' && all.map((m) => sess(m).map((s) => [s.id, s.agent, s.title, s.state, ago(s.at)])), all.map((m) => [m.id, m.name, m.online, m.off, m.reads, m.canStart, of.map((s) => [s === 'git' ? 0 : s === 'tasks' ? sessions(m, s).filter((t) => t.from?.kind === 'asked').map((t) => [t.id, t.state, t.title]) : data(m, s), m.sources[s]?.error, fresh(m, s)])])] : [view, Math.random()]
+    const at = [...$('page').querySelectorAll('button,select,input')].indexOf(document.activeElement)
+    refill($('page'), sig, () => [el('h2', '', view), ...PAGES[view](all)]); $('page').scrollTop = y; if (at >= 0 && !$('page').contains(document.activeElement)) $('page').querySelectorAll('button,select,input')[at]?.focus()
   }
   fillPanel(every)
 }
@@ -640,7 +671,8 @@ function drawBoard(all, every) {
 let queued = false
 const later = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; try { draw() } catch (e) { $('lanes').textContent = `The page could not be drawn: ${e.message}`; throw e } }, 150) }
 let es
-function hear(text) { const was = hubUp(), m = JSON.parse(text); heard = Date.now(); if (m.network) { net = m; for (const id of M.keys()) if (!m.computers.includes(id)) M.delete(id) } else if (!m.beat) M.set(m.id, m); else if (m.board) hearBoard(m.board); if (!m.beat || m.board || !was) later() }
+function hear(text) { const was = hubUp(), m = JSON.parse(text); heard = Date.now(); if (m.network) { if (net && net.version !== m.version) { if (editor) editor.postMessage({ type: 'reload' }); else location.reload(); return } net = m; // the hub was updated, and this page is of the old one
+    for (const id of M.keys()) if (!m.computers.includes(id)) M.delete(id) } else if (!m.beat) M.set(m.id, m); else if (m.board) hearBoard(m.board); if (!m.beat || m.board || !was) later() }
 function listen() { if (editor) { editor.postMessage({ type: 'listen' }); return } es?.close(); es = new EventSource('/events'); es.onmessage = (e) => hear(e.data) }
 if (editor) addEventListener('message', ({ data: m }) => { if (m?.type === 'event') hear(m.data); if (m?.type === 'answer') waiting.get(m.id)?.(m.body) })
 listen()

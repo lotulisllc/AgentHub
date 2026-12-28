@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { hostname } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { newsWatcher, tell } from './alerts.mjs'
@@ -17,6 +17,7 @@ import { finder } from './network.mjs'
 import { newClaudeChat } from '../windows/editor.mjs'
 import { idleSeconds, newTopic, phoneSettings, send as sendToPhone, toPhone, whenToTell } from './phone.mjs'
 import { workQueue } from './queue.mjs'
+import { updates } from './update.mjs'
 import { run, stopAll } from '../collector/util.mjs'
 
 
@@ -85,7 +86,14 @@ async function boardAsk(id, { id: which, what }) {
 const cardsNow = (all) => cards(all, Date.now(), queue.view(), rule())
 /** How often a session may be compacted, and the ones that may go on all the same. */
 const rule = () => ({ limit: cfg.compactions === 'none' ? 0 : Number.isInteger(cfg.compactions) && cfg.compactions > 0 ? cfg.compactions : COMPACT, on: cfg.compacted && typeof cfg.compacted === 'object' ? cfg.compacted : {} })
-const network = () => ({ ...net.view(), queue: queue.view(), compactions: rule(), phone: phone && { ...phone, last: phoneLast, unsure: phoneUnsure }, ...(cfg.sample ? { host: 'This computer', sample: true } : {}), version: VERSION, hub: name, computers: [...machines.keys()] })
+// Whether there is a newer Swarm. It is put in by a program of its own, because the hub has to end for it.
+const newest = cfg.sample ? null : updates({ on: () => cfg.updates !== false, changed: () => push(network()) }); let updating = false
+function update(sha) {
+  const env = { ...process.env, ...(name ? { SWARM_NAME: name } : {}) }; delete env.SWARM_CHILD
+  const child = spawn(process.execPath, [join(top, 'bin', 'swarm.mjs'), 'update', '--to', sha], { cwd: homedir(), env, detached: true, windowsHide: true, stdio: 'ignore' })
+  const over = () => { updating = false; push(network()) }; updating = true; push(network()); child.on('error', over).on('exit', over); child.unref() // still here then: it did not get as far as ending this hub
+}
+const network = () => ({ ...net.view(), update: newest && { ...newest.view(), updating }, queue: queue.view(), compactions: rule(), phone: phone && { ...phone, last: phoneLast, unsure: phoneUnsure }, ...(cfg.sample ? { host: 'This computer', sample: true } : {}), version: VERSION, hub: name, computers: [...machines.keys()] })
 
 function connect(m, wait = 1000) {
   const state = machines.get(m.id)
@@ -225,6 +233,9 @@ const HERE = {
     const n = options === 'none' ? 'none' : /^[1-9]\d?$/.test(options || '') ? Number(options) : null; if (!n) throw new Error('Choose a number from 1 to 99, or none')
     changeSettings((now) => ({ ...now, compactions: n })); cfg.compactions = n; push(network())
   },
+  updates: ({ options }) => { if (!['on', 'off'].includes(options)) throw new Error('Unknown request'); const f = ({ updates: was, ...rest }) => options === 'on' ? rest : { ...rest, updates: false }; changeSettings(f); cfg = f(cfg); push(network()); newest.tick() },
+  newest: async () => { await newest.look(); const { error } = newest.view(); if (error) throw new Error(error) },
+  update: ({ id }) => { const v = newest.view(); if (updating) throw new Error('It is being updated already'); if (!v.sha || v.sha !== id) throw new Error('There is another version now. Look again'); if (v.stop) throw new Error(v.stop); update(id) },
   goon: (b) => { chatOn(b); letOn(b.id, chatOn(b).compacted, 'on') },
   fresh: async ({ machine, source, id }) => {
     const s = chatOn({ machine, source, id }), k = `${machine}|${id}`; if (freshening.has(k)) throw new Error('A fresh session is being made ready already')
@@ -247,7 +258,7 @@ const HERE = {
 }
 /** The channels of the projects that use this board: key -> name. */
 const boardChannels = () => new Map([...machines.values()].flatMap((m) => (m.sources.board?.data?.items || []).filter((p) => p.on === 'here').map((p) => [p.channel, p.project])))
-const CHANGES = ['say', 'settle', 'unsay', 'boardcopy', 'connect', 'off', 'on', 'remove', 'hub', 'phone', 'queue', 'queuenow', 'queuefirst', 'queuedrop', 'queuepause', 'queuego', 'compactions', 'goon', 'fresh'] // refused by a hub over sample data
+const CHANGES = ['say', 'settle', 'unsay', 'boardcopy', 'connect', 'off', 'on', 'remove', 'hub', 'phone', 'queue', 'queuenow', 'queuefirst', 'queuedrop', 'queuepause', 'queuego', 'compactions', 'updates', 'newest', 'update', 'goon', 'fresh'] // refused by a hub over sample data
 /** Starts, answers or stops a task, or changes the hub's computers. Only this page may ask: a browser names the page a request comes from in Origin. */
 function act(req, res) {
   const say = (code, o) => { if (!res.headersSent) res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(o)) }
@@ -287,7 +298,7 @@ const server = createServer((req, res) => {
   }
   if (req.url === '/api/state') return json([...machines.values()])
   if (req.url === '/api/network') return json(network())
-  if (req.url === '/config') return json({ app: 'swarm', version: VERSION, hub: name, pid: process.pid, settings: cfgPath, atLogin: process.env.XPC_SERVICE_NAME === service(), runUrl, sources: SOURCES })
+  if (req.url === '/config') return json({ app: 'swarm', version: VERSION, hub: name, pid: process.pid, settings: cfgPath, folder: top, atLogin: process.env.XPC_SERVICE_NAME === service(), runUrl, sources: SOURCES })
   const f = Object.hasOwn(FILES, req.url) && FILES[req.url]
   if (f) { res.writeHead(200, { 'content-type': `${f[1]}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': CSP, 'referrer-policy': 'no-referrer' }).end(readFileSync(join(here, f[0]))); return }
   res.writeHead(404).end()
@@ -317,6 +328,7 @@ setInterval(() => {
 }, Math.min(5000, quietMs))
 if (!cfg.sample) setInterval(() => { if (!stopping) try { queue.tick() } catch (e) { console.error(`The queue could not go on: ${e.message}`) } }, 2000)
 setInterval(() => { if (!stopping) board.tick() }, 5000)
+if (newest) { const see = () => { if (!stopping) newest.tick() }; setTimeout(see, 60000); setInterval(see, 1800000) } // not in the first minute, which is busy enough
 async function stop() {
   if (stopping) return
   stopping = true; queue.close(); board.close()

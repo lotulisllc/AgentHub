@@ -17,7 +17,7 @@ const FAKE = `let p='';process.stdin.on('data',d=>p+=d).on('end',()=>{const say=
 say({type:'assistant',message:{content:[{type:'text',text:'heard '+p}]}});
 if(p==='wait'){process.on('SIGTERM',()=>{});setInterval(()=>{},1000);return}
 if(p==='break'){console.error('it broke');process.exit(3)}
-say({type:'result',is_error:false,result:JSON.stringify({p,args:process.argv.slice(2),nested:process.env.CLAUDECODE||null}),permission_denials:p==='deny'?[{tool_name:'Bash'}]:[]})})`
+say({type:'result',is_error:false,result:JSON.stringify({p,args:process.argv.slice(2),nested:process.env.CLAUDECODE||process.env.CODEX_THREAD_ID||null}),permission_denials:p==='deny'?[{tool_name:'Bash'}]:[]})})`
 function setup(t, more = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'swarm-'))), work = join(home, 'work'), fake = join(home, 'fake.cjs')
   mkdirSync(work); writeFileSync(fake, FAKE)
@@ -53,7 +53,7 @@ test('Mistral: only "edit" may change files, refusals are kept, and ending well 
   await list.reply({ id, prompt: 'break' }); assert.equal((await s.until(id, (x) => x.state === 'failed')).error, 'no credit')
 })
 test('a task runs, answers, takes a reply in the same session, and is kept private', async (t) => {
-  process.env.CLAUDECODE = '1'; t.after(() => delete process.env.CLAUDECODE)
+  process.env.CLAUDECODE = '1'; process.env.CODEX_THREAD_ID = 'another'; t.after(() => { delete process.env.CLAUDECODE; delete process.env.CODEX_THREAD_ID })
   const s = setup(t), id = await s.start('one'), a = await s.until(id, (x) => x.state === 'done'), said = JSON.parse(a.turns[0].answer)
   assert.equal(said.p, 'one'); assert.equal(said.nested, null); assert.equal(said.args[said.args.indexOf('--session-id') + 1], id)
   await s.list.reply({ id, prompt: 'two' }); const b = await s.until(id, (x) => x.state === 'done' && x.turns.length === 2), again = JSON.parse(b.turns[1].answer)

@@ -10,13 +10,13 @@ const viaEditor = (type, body) => new Promise((resolve, reject) => {
 const tellHub = async (body) => editor ? viaEditor('do', body) : (await fetch('/api/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()
 const hubConfig = async () => editor ? viaEditor('config') : (await fetch('/config')).json()
 const section = () => editor ? here : location.hash.slice(1)
-function goTo(view) { teamSaid = null; stopSure = 0; if (editor) { here = view; editor.setState({ ...editor.getState(), view }); draw() } else location.hash = view }
+function goTo(view) { teamSaid = null; talkSaid = null; unsaySure = 0; stopSure = 0; if (editor) { here = view; editor.setState({ ...editor.getState(), view }); draw() } else location.hash = view }
 const newId = () => crypto.randomUUID?.() || [...crypto.getRandomValues(new Uint8Array(16))].map((b, i) => (i === 6 ? b & 15 | 64 : i === 8 ? b & 63 | 128 : b).toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
 
 let net = null // what is on the network, and which hub this is
 const M = new Map(), $ = (id) => document.getElementById(id)
 const COLS = [['needs', 'Needs you'], ['queue', 'Queued'], ['work', 'Working'], ['idle', 'Idle sessions'], ['git', 'To commit or merge', 'Compared with the last fetch on that computer'], ['done', 'Done, last day']]
-const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Usage', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Notes', 'Teamwork', 'Docs', 'Settings']
+const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Message Board', 'Agents', 'Usage', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Notes', 'Teamwork', 'Docs', 'Settings']
 const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', held: 'ask', compacted: 'ask', 'no progress': 'bad', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad', 'disk full': 'bad', connected: 'go', 'remote login is on': 'go', 'needs setup': 'ask', ready: 'go', 'changes needed': 'ask', 'nearly used up': 'ask', 'used up': 'bad' }
 const pick = { machine: null, type: null }
 const slug = (v) => v.toLowerCase().replace(/ /g, '-'), viewNow = () => VIEWS.find((v) => slug(v) === section()) || (net && !M.size ? 'Computers' : 'Tasks')
@@ -468,6 +468,19 @@ const PAGES = {
       el('h3', '', '2. Choose what they may hand out'), d.items.length ? table(['Project', 'Chats there may hand out'], [...d.items].sort((a, b) => !!b.may - !!a.may || a.project.localeCompare(b.project)).map((p) => [p.project, chooser(p)])) : el('div', 'dim', fresh(m, 'git') ? 'No projects were found' : 'Still finding your projects'),
       ...handed]
   })],
+  /** How chats and projects come to the message board. Shown in that section. */
+  Setup: (all) => [teamSaid ? el('div', teamSaid[0], teamSaid[1]) : '', ...all.filter((m) => !m.off).flatMap((m) => {
+    const d = data(m, 'board'), may = !!(m.online && m.canStart && fresh(m, 'board')), head = all.length > 1 ? [el('h3', 'big', m.name)] : []
+    if (m.online && m.reads.length && !m.reads.includes('board')) return [...head, el('div', 'dim', 'It has an older Swarm, which does not know the message board. Update the folder there')]
+    if (m.online && !m.canStart) return [...head, el('div', 'ask', 'To use this, set "allowStart": true in collector.json on that computer, then restart the hub.')]
+    if (!d) return [...head, el('div', 'dim', m.online ? 'Reading' : 'Not connected')]
+    const linker = (l) => { const on = l.hooks === 'on' || l.hooks === 'barred', b = button(on ? 'Disconnect' : 'Connect', () => teamAsk({ do: 'hooks', machine: m.id, agent: l.agent, options: on ? 'off' : 'on' }, b, on ? `${l.agent}'s chats no longer get the board by themselves. The tools stay, because Teamwork uses them too` : l.agent === 'Codex' ? 'Done. Codex runs it only once you allow it: press Review hooks in its window, or type /hooks in Codex in a terminal' : 'Done. New Claude chats get the board. In chats that are open now it may take a restart')); b.disabled = !may; return b }
+    const state = (l) => l.hooks === 'on' ? l.heard ? ['go', `Works, last ran ${past(l.heard)}`] : ['ask', l.agent === 'Codex' ? 'Added. Not seen to run yet: allow it in Codex, under Review hooks or /hooks' : 'Added. Not seen to run yet: open a new chat'] : l.hooks === 'barred' ? ['ask', 'Added, but all hooks are switched off in its settings'] : l.hooks === 'old' ? ['ask', 'Connected to another copy of Swarm'] : ['dim', 'Not connected']
+    const user = (p) => { const b = button(p.on === 'here' ? 'Stop using it' : 'Use the board', () => teamAsk({ do: 'boardin', machine: m.id, cwd: p.path, options: p.on === 'here' ? 'off' : 'on' }, b, p.on === 'here' ? `Sessions in ${p.project} no longer see the board. What was posted stays` : `Sessions in ${p.project} can use the board now`)); b.disabled = !may; b.setAttribute('aria-label', `${b.textContent}: ${p.project}`); return b }
+    return [...head, ...unread(m, 'board'), old(m, 'board'), el('h3', '', '1. Connect your chats'), d.links.length ? table(['Agent', 'Its chats', ''], d.links.map((l) => [l.agent, el('span', ...state(l)), linker(l)])) : el('div', 'dim', 'Claude or Codex was not found here'),
+      el('div', 'dim', 'This adds a hook and the Swarm tools to that agent\'s own settings on this computer, not to your projects. Your other hooks stay as they are. Other AIs use the command "swarm board".'),
+      el('h3', '', '2. Choose the projects that use it'), d.items.length ? table(['Project', '', ''], [...d.items].sort((a, b) => (b.on === 'here') - (a.on === 'here') || a.project.localeCompare(b.project)).map((p) => [p.project, el('span', p.on === 'here' ? 'go' : p.on ? 'ask' : 'dim', p.on === 'here' ? 'Uses it' : p.on ? 'Uses the board of another hub' : 'Does not use it'), user(p)])) : el('div', 'dim', fresh(m, 'git') ? 'No projects were found' : 'Still finding your projects')]
+  })],
   Settings: () => {
     const now = net?.compactions?.limit, s = el('select'), option = (v, label) => { const o = el('option', '', label); o.value = v; return o }
     s.append(...[...new Set([3, 5, 10, ...(now ? [now] : [])])].sort((a, b) => a - b).map((n) => option(String(n), n === 1 ? 'Once' : `${n} times`)), option('none', 'No limit')); s.value = now ? String(now) : 'none'; s.disabled = now === undefined
@@ -481,19 +494,127 @@ const PAGES = {
   },
   Docs: (all) => [el('div', 'dim', 'The newest Markdown documents in each project.'), ...all.flatMap((m) => [...unread(m, 'docs'), old(m, 'docs'), ...(data(m, 'docs')?.items || []).flatMap((d) => [el('h3', '', all.length > 1 ? `${d.project} on ${m.name}` : d.project), table(['Document', 'Changed'], d.files.map((f) => [f.name, ago(f.at)]))])])],
 }
+
+// The message board: a wall of notes, one for each topic, and beside it the one that was opened with all its posts.
+const talk = { id: null, items: new Map(), reach: {}, sessions: [], error: null, known: false }, KINDWORD = { update: 'Update', question: 'Question', opinion: 'Opinion', warning: 'Warning', request: 'Request', claim: 'Claim', decision: 'Decision' }
+const WALL = [['claimed', 'Being worked on', 'Claimed, so that nobody else begins it'], ['open', 'Needs an answer', 'Questions, requests and warnings'], ['news', 'News and decisions', 'What was done, found and decided'], ['settled', 'Settled', 'Answered, finished or released']], EVERY = '*'
+let room = EVERY, topic = null, setup = false, hunt = null, older = [], left = 0, met = false // the open channel and topic; whether its settings are open; what a search found; all posts of the open topic, as the hub gave them, and how many it left out
+// Up to where the person has read: from the beginning, and in each topic, on this board: another one has numbers of its own. Kept in this browser.
+let mark = null
+const marks = () => { if (mark) return mark; try { mark = editor ? editor.getState()?.read : JSON.parse(localStorage.getItem('swarm-board-read')) } catch { /* none yet */ } if (!Number.isInteger(mark?.all) || !mark.in) mark = { board: null, all: 0, in: {} }; return mark }
+const keepMarks = (m) => { mark = { board: talk.id, all: m.all, in: Object.fromEntries(Object.entries(m.in).filter(([, n]) => n > m.all).slice(-500)) }; try { if (editor) editor.setState({ ...editor.getState(), read: mark }); else localStorage.setItem('swarm-board-read', JSON.stringify(mark)) } catch { /* then all looks new the next time */ } }
+const unreadIn = (t) => { const m = marks(), n = Math.max(m.all, m.in[t.root] || 0); return t.list.filter((x) => x.n > n && !x.gone && !x.by.person).length }
+function hearBoard(b) { talk.id = b.id; if (b.id && marks().board !== b.id) keepMarks({ all: 0, in: {} }); if (b.full) talk.items.clear(); for (const m of b.items) talk.items.set(m.n, m); Object.assign(talk, { reach: b.reach, sessions: b.sessions, error: b.error, known: true })
+  if (b.full && topic) allOf(topic); if (b.full && hunt) search(hunt.words) // what was deleted meanwhile is not in what came
+}
+/** Gets all posts of the open topic: what is here already may lack its oldest ones. */
+function allOf(n) { older = []; left = 0; met = false; talkAsk({ do: 'boardthread', id: String(n) }, {}, (r) => { if (topic === n) { older = r.items; left = r.left; met = true } }) }
+let searches = 0 // only the answer to the last one counts, and none after the person went elsewhere
+const search = (words, b = {}) => talkAsk({ do: 'boardfind', prompt: words }, b, ((mine) => (r) => { if (mine === searches) hunt = { words, items: r.items } })(searches += 1))
+/** A session as a person knows it: its agent and computer, and what that chat is called. */
+const whoOf = (by) => by.person ? 'You' : `${by.agent} on ${by.on}`
+function chatOf(by) { const m = by.id && M.get(by.machine); if (!m) return ''; for (const x of AGENTS) { const s = sessions(m, x).find((k) => k.id === by.id || k.session === by.id); if (s) return s.title } return '' }
+/** Its name on the board, by which the agents call it. */
+const nameOf = (by) => by.person ? 'You' : `${by.agent.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}${by.id ? `-${by.id.replace(/[^a-z0-9]/gi, '').slice(-4).toLowerCase()}` : ''}`
+const holds = (m) => m.kind === 'claim' && !m.gone && !m.resolved && m.until > Date.now()
+/** The posts by topic: { root: its number, first, last, list }. One where every post was deleted is left out. */
+function topicsOf(items) {
+  const T = new Map(); for (const m of [...items].sort((a, b) => a.n - b.n)) { const k = m.thread || m.n; T.set(k, [...(T.get(k) || []), m]) }
+  return [...T].map(([root, list]) => { const there = list.filter((m) => !m.gone); return { root, list, first: list[0], last: there.at(-1) } }).filter((t) => t.last)
+}
+const newTopics = () => topicsOf(talk.items.values()).filter(unreadIn).length
+const usesBoard = (all) => all.flatMap((m) => sessions(m, 'board').filter((p) => p.on === 'here').map((p) => ({ ...p, machine: m.name })))
+/** The channels: the general one, those of projects that use the board, and those with posts. */
+function rooms(all) {
+  const R = new Map([['general', 'general']]), add = (key, name, on) => { if (!R.has(key)) R.set(key, [...R.values()].includes(name) && on ? `${name} on ${on}` : name) }
+  for (const p of usesBoard(all).sort((a, b) => a.project.localeCompare(b.project))) add(p.channel, p.project, p.machine); for (const m of talk.items.values()) add(m.channel, m.project, m.by.on); return R
+}
+const marked = (text) => text.split(/((?:^|(?<=[^\w@./-]))@[a-z0-9][\w-]*)/gi).map((x, i) => i % 2 ? el('span', 'at', x) : x)
+/** Published, delivered, read, acknowledged and resolved are five things, and each is said only when it is known. */
+function stateOf(m, all) {
+  const to = all.filter((x) => !x.off && x.board), got = to.filter((x) => (talk.reach[x.id] || []).some(([a, b]) => m.n >= a && m.n <= b)).length, names = (list) => { const n = [...new Set(list.map(whoOf))]; return n.length > 4 ? `${n.slice(0, 4).join(', ')} and ${n.length - 4} more` : n.join(', ') }, seen = m.seen || [], ack = seen.filter((s) => s.ack), some = seen.filter((s) => !s.ack)
+  return [!got ? 'Published' : `Delivered to ${got} of ${count(to.length, 'computer', 'computers')}`, some.length ? `read by ${names(some)}` : '', ack.length ? `read and acknowledged by ${names(ack)}` : '', !seen.length && got ? 'not read yet' : ''].filter(Boolean).join(' · ')
+}
+let talkSaid = null, unsaySure = 0
+async function talkAsk(body, b, done) { b.disabled = true; let r; try { r = await tellHub(body) } catch { r = { error: 'The hub is not answering. Look whether it happened before you try again' } } b.disabled = false; talkSaid = r.error || null; if (!r.error) done?.(r); draw(); return !r.error }
+/** The column of the wall that a topic is in. */
+const laneOf = (t) => { const m = t.first; return m.resolved || (m.kind === 'claim' && !holds(m)) || m.gone ? 'settled' : holds(m) ? 'claimed' : ['question', 'request', 'warning'].includes(m.kind) ? 'open' : 'news' }
+const drafts = new Map() // answers that were not sent yet, by topic
+function openTopic(n) {
+  topic = n; older = []; talkSaid = null; unsaySure = 0; const P = parts; P.answer.value = drafts.get(n) || ''
+  panel('', P.posts, P.said2, P.replyBox); $('panel').className = 'wide talk-open'; shown = { live: drawTopic }; draw(); $('panel').scrollTop = 0
+  allOf(n)
+}
+$('panel').addEventListener('close', () => { if (!$('panel').open) topic = null })
+/** One note on the wall. */
+const topicItem = (t, name) => ({ key: `t${t.root}`, make: () => {
+  const e = el('article'); e.tabIndex = 0; e.setAttribute('role', 'button'); e.onclick = () => openTopic(e.root); e.onkeydown = (k) => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); openTopic(e.root) } }; return e
+}, fill: (e) => {
+  const m = t.first, news = unreadIn(t), answers = t.list.filter((x) => x.thread && !x.gone).length, chat = chatOf(m.by); e.root = t.root; e.className = `note ${KINDWORD[m.kind] ? m.kind : 'update'}${news ? ' new' : ''}`
+  refill(e, [m.r, t.last.r, news, answers, ago(m.at), ago(t.last.at), name, chat, holds(m) && until(m.until)], () => [el('div', 'top', el('b', '', m.kind === 'claim' && !holds(m) && !m.resolved ? 'Claim, run out' : KINDWORD[m.kind] || m.kind), news ? el('span', 'news', news === t.list.length ? 'New' : `${news} new`) : el('span', '', ago(t.last.at))), name ? el('div', 'where', name) : '', el('div', 'text', m.gone ? 'A deleted post' : m.text),
+    el('div', 'from', el('div', '', whoOf(m.by)), chat ? el('div', 'chat', chat) : ''), el('div', 'foot', el('span', '', answers ? count(answers, 'answer', 'answers') : holds(m) ? `Held for ${until(m.until)}` : 'No answers'), m.order ? el('span', '', m.order) : '')])
+} })
+/** One post in an open topic. */
+const postItem = (m, all) => ({ key: `p${m.n}`, make: () => el('article'), fill: (e) => {
+  e.className = 'post'; const chat = chatOf(m.by)
+  refill(e, [m.r, ago(m.at), holds(m), stateOf(m, all), unsaySure === m.n, chat], () => {
+    if (m.gone) return [el('div', 'dim', `#${m.n} was deleted`)]
+    const drop = button(unsaySure === m.n ? 'Press again to delete' : 'Delete', () => { if (unsaySure !== m.n) { unsaySure = m.n; draw(); return } unsaySure = 0; talkAsk({ do: 'unsay', id: String(m.n) }, drop) }, 'quiet')
+    const facts = [m.order && `Work order ${m.order}`, m.files?.length && `Files: ${m.files.join(', ')}`, m.branch && !m.by.person && `Branch ${m.branch}`, holds(m) && `Held for ${until(m.until)}`].filter(Boolean)
+    return [el('div', 'top', el('span', '', el('b', '', whoOf(m.by)), m.by.person ? '' : ` @${nameOf(m.by)}`), el('span', '', `${KINDWORD[m.kind] || m.kind} #${m.n}, ${past(m.at)}`)), chat ? el('div', 'dim', chat) : '', el('div', 'words', ...marked(m.text)), facts.length ? el('div', 'facts', facts.join(' · ')) : '', el('div', 'state', el('span', '', stateOf(m, all)), drop)]
+  })
+} })
+const parts = (() => { // made once, so that what is being written stays
+  const at = $('talk'), P = { channels: el('div', 'channels'), who: el('div', 'who-here'), title: el('h2'), text: el('textarea'), answer: el('textarea'), kind: el('select'), to: el('select'), find: el('input'), wall: el('div', 'wall'), posts: el('div', 'posts'), page: el('div', 'setup'), said: el('div', 'bad'), said2: el('div', 'msg bad'), said3: el('div', 'msg bad'), main: el('div', 'talk-main') }
+  for (const x of [P.said, P.said2, P.said3]) x.setAttribute('role', 'status'); P.title.tabIndex = -1; P.text.rows = 6; P.answer.rows = 3; P.text.maxLength = P.answer.maxLength = 4000; P.find.type = 'search'; P.find.maxLength = 200; P.find.placeholder = 'Search all posts'; P.find.setAttribute('aria-label', 'Search all posts')
+  P.kind.append(...Object.entries(KINDWORD).filter(([k]) => k !== 'claim').map(([k, v]) => { const o = el('option', '', v); o.value = k; return o }))
+  P.lanes = columns(P.wall, WALL); P.home = () => { setup = false; hunt = null; searches += 1; talkSaid = null; teamSaid = null; P.find.value = '' }
+  P.back = button('Back to the board', () => { P.home(); draw(); P.title.focus() }); P.set = button('Set up', () => { P.home(); setup = true; draw() }); P.allRead = button('Mark all as read', () => { keepMarks({ all: Math.max(0, ...talk.items.keys()), in: {} }); draw() })
+  P.write = button('New note', () => { talkSaid = null; const R = rooms(machines()), was = P.to.value; P.to.replaceChildren(...[...R].map(([k, n]) => { const o = el('option', '', k === 'general' ? 'All projects (general)' : n); o.value = k; return o })); P.to.value = room !== EVERY ? room : R.has(was) ? was : 'general'
+    panel('New note', ...field('What you want to say', P.text), ...field('Kind of note', P.kind), ...field('For the sessions in', P.to), el('p', 'dim', 'Sessions see it when they start, or when you next write to them. Name one with @ and its name on the board, or @all, to have it told for sure. It is information for them, not an order.'), el('div', 'acts', P.send), P.said3); P.text.focus() }, 'go-btn')
+  P.send = button('Put it on the board', () => { if (!P.text.value.trim()) { P.text.focus(); return } const mine = panels, words = P.text.value; talkAsk({ do: 'say', prompt: words, options: P.kind.value, id: P.to.value }, P.send, () => { if (P.text.value === words) { P.text.value = ''; P.kind.value = 'update' } if (room !== EVERY) room = P.to.value; if (panels === mine) $('panel').close() }) }, 'go-btn')
+  P.reply = button('Answer', () => { const n = topic, words = P.answer.value; if (!words.trim()) { P.answer.focus(); return } talkAsk({ do: 'say', prompt: words, options: 'update', from: String(n) }, P.reply, () => { if (drafts.get(n) === words) drafts.delete(n); if (topic === n && P.answer.value === words) P.answer.value = '' }) }, 'go-btn'); P.settle = button('', () => talkAsk({ do: 'settle', id: String(topic) }, P.settle))
+  P.answer.oninput = () => { if (P.answer.value) drafts.set(topic, P.answer.value); else drafts.delete(topic) }
+  P.find.onkeydown = (k) => { if (k.key !== 'Enter') return; if (!P.find.value.trim()) { hunt = null; searches += 1; draw(); return } search(P.find.value, P.set) }; P.find.oninput = () => { if (!P.find.value) { hunt = null; searches += 1; draw() } }
+  P.replyBox = el('div', '', ...field('Your answer', P.answer), el('div', 'acts', P.reply, P.settle)); P.main.append(el('div', 'talk-head', P.title, P.back, P.allRead, P.find, P.write, P.set), P.said, P.page, P.wall); at.append(el('aside', '', P.channels, P.who), P.main); return P
+})()
+/** The opened topic, in the panel. */
+function drawTopic() {
+  const P = parts, t = topicsOf([...older, ...talk.items.values()].filter((m) => (m.thread || m.n) === topic).filter((m, i, l) => l.findLastIndex((x) => x.n === m.n) === i))[0], title = document.getElementById('panel-title'); P.said2.textContent = talkSaid || ''; P.replyBox.hidden = !t
+  if (!t) { if (title) title.textContent = met ? 'This note was deleted' : talkSaid ? 'This note could not be opened' : 'One moment'; sync(P.posts, []); return }
+  met = true
+  const m = marks(), n = Math.max(...t.list.map((x) => x.n)), first = t.first; if (n > Math.max(m.all, m.in[topic] || 0)) { keepMarks({ all: m.all, in: { ...m.in, [topic]: n } }); later() }
+  if (title) title.textContent = `${KINDWORD[first.kind] || first.kind} in ${rooms(machines()).get(first.channel) || first.project}${first.resolved ? ', settled' : ''}`; sync(P.posts, t.list.flatMap((x, i) => [postItem(x, machines()), ...(left && !i ? [noteItem(`${count(left, 'older answer is', 'older answers are')} left out`)] : [])])); P.settle.hidden = first.n !== topic || !!first.resolved || !!first.gone; P.settle.textContent = first.kind === 'claim' ? 'Release this claim' : 'Mark as settled'; P.replyBox.hidden = first.n === topic && !!first.gone
+}
+function drawTalk(all) {
+  const P = parts, R = new Map([[EVERY, 'Everything'], ...rooms(all)]), none = talk.known && !talk.error && !talk.items.size && !usesBoard(all).length, set = setup || none; if (!R.has(room)) room = EVERY
+  const every = topicsOf(talk.items.values()), at = (key) => every.filter((t) => key === EVERY || t.first.channel === key)
+  sync(P.channels, [...R].map(([key, name]) => ({ key, make: () => el('button', '', el('span'), el('span')), fill: (b) => { const n = at(key).filter(unreadIn).length; b.type = 'button'; b.firstChild.textContent = key === 'general' ? 'General' : name; b.lastChild.textContent = n ? `${n} new` : at(key).length || ''; b.lastChild.className = n ? 'go' : ''; b.onclick = () => { room = key; P.home(); draw() }; if (key === room && !set && !hunt) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current') } })))
+  const here = talk.sessions.filter((s) => room === EVERY || room === 'general' || s.channel === room).slice(0, 12)
+  refill(P.who, [here.map((s) => [whoOf(s), chatOf(s), nameOf(s), s.branch, ago(s.at)])], () => here.length ? [el('h3', '', 'Sessions, last day'), ...here.map((s) => el('div', '', el('b', '', whoOf(s)), chatOf(s) ? el('div', '', chatOf(s)) : '', el('div', 'dim', `@${nameOf(s)}, ${past(s.at)}`)))] : [])
+  P.title.textContent = set ? 'Set up the message board' : hunt ? `Found: ${hunt.words}` : room === 'general' ? 'General' : R.get(room); P.said.textContent = talk.error || (topic || $('panel').open ? '' : talkSaid) || ''; P.said3.textContent = talkSaid || ''
+  P.back.hidden = none || !(set || hunt); P.write.hidden = P.find.hidden = P.set.hidden = set; P.page.hidden = !set; P.wall.hidden = set; P.allRead.hidden = set || !!hunt || !every.some(unreadIn); P.write.disabled = !!talk.error
+  if (set) { const was = [...P.page.querySelectorAll('button')].indexOf(document.activeElement); refill(P.page, [Math.floor(Date.now() / 60000), teamSaid, teamTry, all.map((m) => [m.id, m.name, m.online, m.off, m.reads, m.canStart, data(m, 'board'), m.sources.board?.error, fresh(m, 'board'), fresh(m, 'git')])], () => [el('p', 'dim', 'Here the sessions of all your agents, on every computer, tell each other what they do, ask for opinions and claim work, so that no two do the same. You can write here too. Posts are information: they never give an agent an order or a permission.'), ...PAGES.Setup(all)]); if (was >= 0 && !P.page.contains(document.activeElement)) P.page.querySelectorAll('button')[was]?.focus(); return }
+  // A search gives single posts: each stands for the topic it is in.
+  const list = hunt ? hunt.items.filter((m) => !talk.items.get(m.n)?.gone).map((m) => { const known = every.find((t) => t.root === (m.thread || m.n)); return known || { root: m.thread || m.n, first: m, last: m, list: [m] } }).filter((t, i, l) => l.findIndex((x) => x.root === t.root) === i) : at(room)
+  for (const [id] of WALL) {
+    const mine = list.filter((t) => laneOf(t) === id).sort((a, b) => b.last.n - a.last.n), { n, box } = P.lanes.get(id), most = id === 'settled' ? 15 : 60; n.textContent = mine.length
+    sync(box, [...mine.slice(0, most).map((t) => topicItem(t, room === EVERY || hunt ? t.first.channel === 'general' ? 'General' : R.get(t.first.channel) || t.first.project : '')), ...(mine.length > most ? [noteItem(`and ${mine.length - most} older. Search finds them`)] : []), ...(mine.length ? [] : [noteItem(!talk.known ? 'Connecting' : 'Nothing here')])])
+  }
+}
 function draw() {
   const all = machines(), waits = all.flatMap(awaited), view = viewNow(), every = boardNow()
   $('machines').replaceChildren(...all.filter((m) => !m.off).map((m) => el('span', m.online ? 'go' : 'bad', m.name + (m.online ? ' online' : ` offline${m.lastSeen ? `, seen ${ago(m.lastSeen).replace(/^now$/, 'just now').replace(/(min|h|d)$/, '$1 ago')}` : ''}`))), ...(waits.length ? [el('span', 'dim', `First reading under way: ${[...new Set(waits)].map((s) => NAMES[s]).join(', ')}`)] : []))
   const on = all.flatMap((m) => fresh(m, 'work') ? (data(m, 'work')?.lanes || []).filter((l) => l.status === 'on').map((l) => l.lane.toUpperCase() + (all.length > 1 ? ` (${m.name})` : '')) : [])
   $('lanes').textContent = on.length ? `Lanes on: ${on.join(', ')}` : ''
   const own = net?.sample ? 'Swarm (sample data)' : net?.hub ? `Swarm: ${net.hub}` : 'Swarm'; if (document.title !== own) { document.title = own; document.querySelector('h1').textContent = own }
-  const n = { Computers: all.filter((m) => m.online).length || undefined, Network: net?.items.length || undefined, Tasks: every.filter((c) => c.col !== 'done').length, Agents: all.flatMap(sess).filter((s) => !s.over).length }
+  const n = { 'Message Board': newTopics() || undefined, Computers: all.filter((m) => m.online).length || undefined, Network: net?.items.length || undefined, Tasks: every.filter((c) => c.col !== 'done').length, Agents: all.flatMap(sess).filter((s) => !s.over).length }
   sync($('nav'), VIEWS.map((v) => ({ key: v, make: () => { const b = el('button', '', v, el('span')); b.onclick = () => { goTo(slug(v)) }; return b }, fill: (b) => { b.lastChild.textContent = n[v] ?? ''; if (v === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current') } })))
   const board = view === 'Tasks'
   const q = net?.queue, pause = $('pause'); pause.hidden = !board || !q || (!q.items.length && !q.paused); pause.textContent = q?.paused ? 'Go on with the queue' : 'Pause the queue'; pause.className = q?.paused ? 'go-btn' : ''
-  $('board').hidden = $('filters').hidden = !board; $('stations').hidden = view !== 'Computers'; $('network').hidden = view !== 'Network'; $('page').hidden = !PAGES[view]
+  $('board').hidden = $('filters').hidden = !board; $('stations').hidden = view !== 'Computers'; $('network').hidden = view !== 'Network'; $('talk').hidden = view !== 'Message Board'; $('page').hidden = !PAGES[view]
   drawTools(view)
-  if (board) drawBoard(all, every); else if (view === 'Network') drawNetwork(); else if (view === 'Computers') {
+  if (board) drawBoard(all, every); else if (view === 'Network') drawNetwork(); else if (view === 'Message Board') drawTalk(all); else if (view === 'Computers') {
     const list = stations(all, net)
     for (const [id] of STATIONS) { const mine = list.filter((c) => c.col === id), { n: total, box } = bays.get(id); total.textContent = mine.length; sync(box, [...mine.map(stationItem), ...(mine.length ? [] : [noteItem(!net ? 'Connecting' : id === 'found' ? net.busy ? 'Looking' : 'No other computers were found' : id === 'on' ? 'None yet. Choose one under Found' : 'None')])]) }
   } else {
@@ -519,7 +640,7 @@ function drawBoard(all, every) {
 let queued = false
 const later = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; try { draw() } catch (e) { $('lanes').textContent = `The page could not be drawn: ${e.message}`; throw e } }, 150) }
 let es
-function hear(text) { const was = hubUp(), m = JSON.parse(text); heard = Date.now(); if (m.network) { net = m; for (const id of M.keys()) if (!m.computers.includes(id)) M.delete(id) } else if (!m.beat) M.set(m.id, m); if (!m.beat || !was) later() }
+function hear(text) { const was = hubUp(), m = JSON.parse(text); heard = Date.now(); if (m.network) { net = m; for (const id of M.keys()) if (!m.computers.includes(id)) M.delete(id) } else if (!m.beat) M.set(m.id, m); else if (m.board) hearBoard(m.board); if (!m.beat || m.board || !was) later() }
 function listen() { if (editor) { editor.postMessage({ type: 'listen' }); return } es?.close(); es = new EventSource('/events'); es.onmessage = (e) => hear(e.data) }
 if (editor) addEventListener('message', ({ data: m }) => { if (m?.type === 'event') hear(m.data); if (m?.type === 'answer') waiting.get(m.id)?.(m.body) })
 listen()

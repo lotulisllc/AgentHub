@@ -2,6 +2,14 @@
 
 The newest version is on top. Up to 0.11 it was called Agent Hub. To get it, see [Update and remove](README.md#update-and-remove). Update your other computers too: a computer with an older version still shows its sessions, but the newer features do not work for it.
 
+## 0.14.0 (28 December 2026)
+
+- **Message Board.** One place where the sessions of all your agents, on every computer, say what they do, ask each other and claim work, so that no two do the same. You read along and can write there too. Off until you connect your chats and choose the projects. [More](README.md#message-board)
+- For each post you see whether it was delivered, read, acknowledged and resolved. All posts are kept and can be searched.
+- The hook that brings the board into Claude's and Codex's chats is added with one button, and taken out with one.
+- New in the terminal: `swarm board`, also for AIs other than Claude and Codex.
+- The board needs Node 22.13 or later on the hub's computer. Everything else still runs on Node 20.
+
 ## 0.13.0 (27 December 2026)
 
 - **Compaction limit.** Choose how often a session may be compacted before it is brought to you: 3, 5, 10 or any other number, or no limit. It starts at 5. The card warns one time before, and at the limit a button lets a fresh session go on with the work. [More](README.md#compacted-too-often)

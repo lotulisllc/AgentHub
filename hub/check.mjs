@@ -20,6 +20,7 @@ const DATA = {
   usage: shape({ problems, items: listOf(shape({ agent: text, at: maybe(num), limits: listOf(shape({ at: maybe(num), name: text, only: maybe(text), used: num, resets: maybe(num) })), tokens: maybe(shape({ in: num, cached: num, out: num, sessions: num, whole: flag })) })) }),
   notes: shape({ problems, items: listOf(shape({ project: text, path: text, text: maybe(text), at: maybe(num), mark: maybe(text), long: flag, told: listOf(text) })) }),
   team: shape({ problems, items: listOf(shape({ project: text, path: text, may: maybe(text) })), links: listOf(shape({ agent: text, state: text })) }),
+  board: shape({ problems, items: listOf(shape({ project: text, path: text, channel: maybe(text), on: maybe(text) })), links: listOf(shape({ agent: text, tools: text, hooks: text, heard: maybe(num) })) }),
   ai: shape({ problems, items: listOf(shape({ name: text, kind: text, state: text, reads: flag, writes: flag, edits: maybe(text), detail: maybe(text), install: maybe((v) => text(v) && /^https:\/\/[\w.-]+\//.test(v)) })), models: listOf(shape({ server: text, model: text })) }),
   activity: shape({ problems, items: listOf(shape({ source: text, id: text, kind: maybe(text), name: maybe(text), since: maybe(num), moved: maybe(num) })) }),
   claude: sessions, codex: sessions, mistral: sessions, others: sessions, git: shape({ items: listOf(repo), problems }),
@@ -34,8 +35,9 @@ const known = (s) => SOURCES.includes(s)
 export function checked(m) {
   if (!m || typeof m !== 'object') return null
   if (m.type === 'beat') return { type: 'beat' }
-  if (m.type === 'hello') return shape({ host: text, agents: listOf(text), canStart: maybe(listOf(text)), room: maybe(num), platform: maybe(text), limits: maybe((l) => typeof l === 'object' && Object.values(l).every(Number.isFinite)) })(m) ? { type: 'hello', host: m.host, platform: m.platform || '', agents: m.agents, canStart: m.canStart ?? null, room: m.room ?? null, limits: { ...m.limits } } : null
+  if (m.type === 'hello') return shape({ host: text, agents: listOf(text), canStart: maybe(listOf(text)), room: maybe(num), board: maybe(flag), platform: maybe(text), limits: maybe((l) => typeof l === 'object' && Object.values(l).every(Number.isFinite)) })(m) ? { type: 'hello', host: m.host, platform: m.platform || '', agents: m.agents, canStart: m.canStart ?? null, room: m.room ?? null, board: m.board ?? null, limits: { ...m.limits } } : null
   if (m.type === 'reply') return text(m.req) ? { type: 'reply', req: m.req, error: text(m.error) ? m.error.slice(0, 300) : null, ...(m.found === false ? { found: false } : shape({ state: text, at: num, error: maybe(text) })(m.found) ? { found: { state: m.found.state, at: m.found.at, error: m.found.error?.slice(0, 300) || null } } : {}), ...(text(m.brief) ? { brief: m.brief.slice(0, 1000) } : {}) } : null
+  if (m.type === 'board') return text(m.id) && m.what && typeof m.what === 'object' ? { type: 'board', id: m.id, what: m.what } : null // hub/board.mjs looks at each part of it
   if (m.type === 'check') return known(m.source) ? { type: 'check', source: m.source } : null
   if (m.type !== 'data' || !known(m.source)) return null
   if (text(m.error)) return { type: 'data', source: m.source, error: m.error.slice(0, 300) }

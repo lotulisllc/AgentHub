@@ -11,6 +11,9 @@ import { AGENTS, ago, cards, checkoutOf, count, data, folder, fresh, limits, pla
 import { clean, enlist, examine, isHost, prepare } from '../hub/computers.mjs'
 import { VERSION, swarm as called, hubDir, isHub, isName, makeHub, namedHubs, settings, top } from '../hub/config.mjs'
 import { addAI, aisNow, modelsHere, removeAI } from '../collector/ais.mjs'
+import { GENERAL, KINDS, alive, askBoard, boardText, boards, filesIn, handle, placeOf, stand, tellRead, threadOf, besides } from '../collector/board.mjs'
+import { hooksOf, setHooks } from '../collector/hooks.mjs'
+import { link, linkOf } from '../collector/team.mjs'
 import { findAgents } from '../collector/tasks.mjs'
 import { run } from '../collector/util.mjs'
 import { buildMac } from '../windows/app.mjs'
@@ -31,6 +34,17 @@ const HELP = `swarm ${VERSION}: see and run your coding agents on all your compu
   swarm queue                             What waits, in order, and why
   swarm queue now|first|drop <number>     Start one now (also when paused, held or waiting for another), move it to the front, or take it out
   swarm queue pause|go                    Start nothing more, or go on, also after one went wrong
+  swarm board [project|general|all|<number>]
+                                          The message board of this folder's project, another channel, or one thread
+  swarm board find "<words>"              Look in all posts, also old ones
+  swarm board post "<text>"               Say something there. --kind update|question|opinion|warning|request|decision,
+                                          --reply <number>, --order <work order>, --general for the channel of all projects
+  swarm board claim "<what>"              Take on work, so that no other session does the same. --files a,b and --order <work order>
+  swarm board ack <number>                Say that a post was understood
+  swarm board resolve <number> ["<result>"]  Settle your own post, or finish your claim
+        --as <name>  who you are, for an AI that does not say so itself. All of these take --in <folder>
+  swarm board connect|disconnect [claude|codex]  Put the board into the chats of Claude and Codex on this computer, or take it out
+  swarm board copy                        Save a copy of the whole board, on the hub's computer
   swarm limit [number|none]               How often a session may be compacted before it is brought to you. Without a number: what it is now
   swarm review [computer] <agent>         Have an agent look at the changes in this folder, or --in <project or folder>. "all" asks every agent
         --uncommitted  only what is not committed yet (without this: everything not merged)
@@ -68,7 +82,7 @@ if (which >= 0) {
   if (!name || !isName(name)) { console.error('Use: swarm --hub <name>, with small letters, digits and "-"'); process.exit(1) }
   process.env.SWARM_NAME = name; delete process.env.SWARM_CONFIG; delete process.env.SWARM_PORT
 }
-const { values: opt, positionals: [cmd = 'open', ...rest] } = (() => { try { return parseArgs({ args: argv, allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, 'no-open': { type: 'boolean' }, in: { type: 'string' }, edit: { type: 'boolean' }, anyway: { type: 'boolean' }, wait: { type: 'boolean' }, later: { type: 'boolean' }, after: { type: 'string' }, uncommitted: { type: 'boolean' }, name: { type: 'string' }, at: { type: 'string' }, command: { type: 'string' }, model: { type: 'string' }, server: { type: 'string' }, edits: { type: 'string' }, reads: { type: 'string' }, prompt: { type: 'string' } } }) } catch (e) { console.error(e.message); process.exit(1) } })()
+const { values: opt, positionals: [cmd = 'open', ...rest] } = (() => { try { return parseArgs({ args: argv, allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, 'no-open': { type: 'boolean' }, in: { type: 'string' }, edit: { type: 'boolean' }, anyway: { type: 'boolean' }, wait: { type: 'boolean' }, later: { type: 'boolean' }, after: { type: 'string' }, uncommitted: { type: 'boolean' }, name: { type: 'string' }, at: { type: 'string' }, command: { type: 'string' }, model: { type: 'string' }, server: { type: 'string' }, edits: { type: 'string' }, reads: { type: 'string' }, prompt: { type: 'string' }, kind: { type: 'string' }, reply: { type: 'string' }, order: { type: 'string' }, files: { type: 'string' }, as: { type: 'string' }, general: { type: 'boolean' } } }) } catch (e) { console.error(e.message); process.exit(1) } })()
 const { cfg, port, path: cfgPath, name: hubIs } = await (async () => {
   try {
     const name = process.env.SWARM_NAME
@@ -317,6 +331,35 @@ async function runReview(m, word, cwd, opt) {
   }
   if (bad) process.exitCode = 1
 }
+/** Who runs this command: an agent says so in what it sets for its commands. Codex inside of Claude is the usual way around. */
+function whoAsks(as) {
+  const { CODEX_THREAD_ID: codex, CLAUDE_CODE_SESSION_ID: claude, SWARM_AGENT: agent, SWARM_TASK: task } = process.env
+  return codex ? { agent: 'Codex', id: codex } : claude ? { agent: 'Claude', id: claude } : agent ? { agent, id: task || null } : { agent: as?.trim() || 'Terminal', id: null }
+}
+async function boardIn(words, opt) {
+  const home = homedir(), known = ['find', 'post', 'claim', 'ack', 'resolve', 'connect', 'disconnect', 'copy'], what = known.includes(words[0]) ? words[0] : 'read', rest = what === 'read' ? words : words.slice(1), most = { copy: 0, resolve: 2 }[what] ?? 1
+  if (rest.length > most) fail(`Put the text in quotes. See: ${swarm} help`)
+  const only = { read: ['in', 'as'], find: ['in', 'as'], post: ['in', 'as', 'kind', 'reply', 'order', 'general'], claim: ['in', 'as', 'order', 'files'], ack: ['in', 'as'], resolve: ['in', 'as'] }[what] || []
+  for (const k of Object.keys(opt)) if (!only.includes(k)) fail(`--${k} has no meaning for "swarm board ${what === 'read' ? '' : what}". See: ${swarm} help`)
+  if (what === 'copy') { const h = await hub(); if (h === false) fail(OTHER); if (!h) fail(`The hub is not running on this computer. Start it with: ${swarm}`); const r = await post({ do: 'boardcopy' }, 60000); if (r.error) fail(clean(r.error)); say(`A copy of the board is in ${r.path}`); return }
+  if (what === 'connect' || what === 'disconnect') {
+    const own = (() => { try { return JSON.parse(readFileSync(process.env.SWARM_COLLECTOR || join(top, 'collector.json'), 'utf8')) } catch { return {} } })(), found = findAgents(home, own.agents), on = what === 'connect'; if (own.allowStart !== true) fail('This needs "allowStart": true in collector.json in the Swarm folder')
+    const list = ['Claude', 'Codex'].filter((a) => rest[0] ? a.toLowerCase() === rest[0].toLowerCase() : on ? found[a] : hooksOf(home, a) !== 'off'); if (!list.length) fail(rest[0] ? 'Only the chats of Claude and Codex can be connected' : on ? 'Claude or Codex was not found on this computer' : 'Nothing is connected')
+    for (const a of list) { try { if (on && linkOf(home, a) !== 'on') await link(home, a, true, found[a]); await setHooks(home, a, on) } catch (e) { fail(`${a}: ${e.message}`) } say(on ? `${a} is connected. New chats get the board of projects that use it${a === 'Codex' ? '. Codex first asks you to look at the new hook and allow it: type /hooks in Codex in a terminal, or press Review hooks in its window' : ''}` : `${a} is no longer connected. The tools stay, because Teamwork uses them too; Disconnect under Teamwork takes them out`) }
+    return
+  }
+  const from = opt.in ? resolve(opt.in) : process.cwd(); if (!existsSync(from)) fail(`There is no folder ${clean(from)}`)
+  const at = placeOf(home, realpathSync.native(from)); if (!at) fail(`This folder's project does not use a message board. Turn it on in the dashboard, under Message Board${Object.keys(boards(home)).length ? `. On this computer these use one:\n${Object.keys(boards(home)).map((p) => `  ${clean(p)}`).join('\n')}` : ''}`)
+  const me = whoAsks(opt.as), full = { ...me, machine: at.copy.me.id, channel: at.channel }, ask = async (o) => { try { return await askBoard(home, at.hub, { ...stand(at), ...o, by: me }) } catch (e) { return fail(clean(e.message)) } }
+  const n = (v) => /^#?\d+$/.test(v || '') ? Number(v.replace('#', '')) : fail('Give the number of a post'), told = async () => rest[0] === '-' ? piped() : rest[0] || fail('Write what you want to say')
+  if (what === 'post') { if (opt.kind && (opt.kind === 'claim' || !KINDS.includes(opt.kind))) fail(`--kind is one of: ${KINDS.filter((k) => k !== 'claim').join(', ')}`); const r = await ask({ do: 'post', text: await told(), kind: opt.kind || 'update', reply: opt.reply ? n(opt.reply) : undefined, order: opt.order, ...(opt.general ? { channel: GENERAL } : {}) }); say(`Posted as #${r.n}, by @${handle(me)}`); return }
+  if (what === 'claim') { let files = []; try { files = filesIn(opt.files?.split(',').map((f) => f.trim()).filter(Boolean).map((f) => resolve(realpathSync.native(from), f)), at.at) } catch (e) { fail(e.message) } const r = await ask({ do: 'post', kind: 'claim', text: await told(), order: opt.order, files }); say(`${r.renewed ? 'You had this already. It holds for another 8 hours' : 'Claimed for 8 hours'}: #${r.n}, by @${handle(me)}${besides(r) && `.${clean(besides(r))}`}`); return }
+  if (what === 'ack') { const r = await ask({ do: 'ack', n: n(rest[0]) }); say(`#${r.n} is acknowledged`); return }
+  if (what === 'resolve') { const r = await ask({ do: 'resolve', n: n(rest[0]), text: rest[1] }); say(`#${r.n} is resolved${besides(r) && `.${clean(besides(r))}`}`); return }
+  const found = what === 'find' ? (await ask({ do: 'find', words: await told() })).items : null, number = !found && /^#?\d+$/.test(rest[0] || '') ? n(rest[0]) : undefined
+  let r; try { const all = number ? await threadOf(home, at, me, number) : null; r = boardText(at, full, { channel: number ? undefined : found ? undefined : rest[0], thread: all, found, live: alive(home, at.hub) }) } catch (e) { fail(clean(e.message)) }
+  if (me.id) tellRead(home, me, at, r.ns, false); say(cleanLines(r.text))
+}
 async function limit(n) {
   const h = await hub(); if (h === false) fail(OTHER); if (!h) fail(`The hub is not running. Start it with: ${swarm}`)
   if (n !== undefined && n !== 'none' && !/^[1-9]\d?$/.test(n)) fail('Use: swarm limit, or swarm limit with a number from 1 to 99, or none')
@@ -427,13 +470,13 @@ async function service(what) {
 
 try {
   // An option that does nothing here is refused, so that a misplaced one is noticed.
-  const takes = { open: ['no-open'], status: ['json'], run: ['in', 'edit', 'anyway', 'wait', 'later', 'after'], review: ['in', 'uncommitted', 'wait'], usage: ['json'], add: ['name', 'at', 'command'], ai: ['model', 'server', 'edits', 'reads', 'prompt'] }[cmd] || []
+  const takes = { open: ['no-open'], status: ['json'], run: ['in', 'edit', 'anyway', 'wait', 'later', 'after'], review: ['in', 'uncommitted', 'wait'], usage: ['json'], add: ['name', 'at', 'command'], ai: ['model', 'server', 'edits', 'reads', 'prompt'], board: Object.keys(opt) }[cmd] || []
   if (opt.version) say(VERSION)
   else if (opt.help || cmd === 'help') say(HELP)
   else {
     for (const k of Object.keys(opt)) if (!takes.includes(k)) fail(`--${k} has no meaning for "swarm ${cmd}". See: swarm help`)
     const most = { run: 3, review: 2, queue: 2, add: 1, service: 1, limit: 1 }[cmd] ?? 0
-    if (rest.length > most && cmd !== 'run' && cmd !== 'review' && cmd !== 'ai') fail(`Too many words. See: swarm help`)
+    if (rest.length > most && cmd !== 'run' && cmd !== 'review' && cmd !== 'ai' && cmd !== 'board') fail(`Too many words. See: swarm help`)
     if (cmd === 'open') await openHub(null, opt)
     else if (Object.hasOwn(WAYS, cmd)) await openHub(cmd, opt)
     else if (cmd === 'status') await status(opt)
@@ -441,6 +484,7 @@ try {
     else if (cmd === 'review') await runTask(rest, opt, true)
     else if (cmd === 'usage') await usage(opt)
     else if (cmd === 'queue') await showQueue(rest)
+    else if (cmd === 'board') await boardIn(rest, opt)
     else if (cmd === 'limit') await limit(rest[0])
     else if (cmd === 'ai') await ai(rest, opt)
     else if (cmd === 'add') await add(rest[0], opt)

@@ -12,7 +12,7 @@ export const data = (m, s) => m.sources[s]?.data
 export const fresh = (m, s) => !!(m.online && m.sources[s]?.fresh)
 export const sessions = (m, s) => data(m, s)?.items || []
 export const CHATS = ['claude', 'codex', 'mistral', 'others'], AGENTS = ['tasks', ...CHATS] // the sources that hold agents at work
-export const NAMES = { tasks: 'tasks', claude: 'Claude sessions', codex: 'Codex sessions', mistral: 'Mistral sessions', others: 'AIs in a terminal', activity: 'what agents have running', git: 'git work', docs: 'documents', health: 'its health', usage: 'plan use', ai: 'its AIs', notes: 'project notes', team: 'teamwork', work: 'orders and lanes' }
+export const NAMES = { tasks: 'tasks', claude: 'Claude sessions', codex: 'Codex sessions', mistral: 'Mistral sessions', others: 'AIs in a terminal', activity: 'what agents have running', git: 'git work', docs: 'documents', health: 'its health', usage: 'plan use', ai: 'its AIs', notes: 'project notes', team: 'teamwork', board: 'the message board', work: 'orders and lanes' }
 /** Sources a connected computer has not answered for yet. */
 export const awaited = (m) => m.online ? Object.keys(NAMES).filter((s) => !m.sources[s] && (!m.reads?.length || m.reads.includes(s))) : []
 

@@ -8,10 +8,11 @@ import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { newsWatcher, tell } from './alerts.mjs'
+import { messageBoard } from './board.mjs'
 import { CHATS, COMPACT, cards, sessions } from './cards.mjs'
 import { SOURCES, checked } from './check.mjs'
 import { clean, enlist, examine, isHost, prepare } from './computers.mjs'
-import { VERSION, changeSettings, collector, isHub, isName, namedHubs, networkFile, queueFile, service, settings, top } from './config.mjs'
+import { VERSION, boardFile, changeSettings, collector, isHub, isName, namedHubs, networkFile, queueFile, service, settings, top } from './config.mjs'
 import { finder } from './network.mjs'
 import { newClaudeChat } from '../windows/editor.mjs'
 import { idleSeconds, newTopic, phoneSettings, send as sendToPhone, toPhone, whenToTell } from './phone.mjs'
@@ -30,7 +31,7 @@ const SLOW = ['review', 'handoff', 'link', 'fresh'] // these read the changes in
 const runUrl = /^https?:\/\//.test(cfg.runUrl || '') ? cfg.runUrl : null
 
 // Each source: { data, error, fresh, checked, limit }. fresh is false from a disconnect until that source is read again.
-const blank = (m) => ({ id: m.id, name: String(m.name || m.id), type: m.type || 'local', to: m.type === 'ssh' ? m.host : null, online: false, off: m.off === true, lastSeen: null, error: null, host: null, agents: [], canStart: null, room: null, reads: [], quietMs, sources: {} })
+const blank = (m) => ({ id: m.id, name: String(m.name || m.id), type: m.type || 'local', to: m.type === 'ssh' ? m.host : null, online: false, off: m.off === true, lastSeen: null, error: null, host: null, agents: [], canStart: null, room: null, board: null, reads: [], quietMs, sources: {} })
 const machines = new Map(cfg.machines.map((m) => [m.id, blank(m)]))
 const links = new Map() // machine id -> ask(request) on its open connection
 const closers = new Map() // machine id -> ends its connection for good
@@ -48,6 +49,39 @@ let phone = cfg.sample ? null : phoneSettings(cfg.phone), phoneLast = null, phon
 /** Asks a computer something for the queue. */
 const askFor = async (id, o) => { const ask = links.get(id); return ask ? ask({ req: randomUUID(), ...o }) : { error: 'That computer is not connected now' } }
 const queue = workQueue({ file: cfg.sample ? null : queueFile({ path: cfgPath, name }), begin: cfg.sample ? { items: (cfg.queue || []).map((x) => ({ at: Date.now(), after: null, machine: null, cwd: null, ...x })), begun: cfg.begun || [], holds: [] } : null, all: () => [...machines.values()], ask: askFor, changed: () => push(network()) })
+// The message board. The computers get what changed on it, and the pages too.
+const board = messageBoard({ file: cfg.sample ? ':memory:' : boardFile({ path: cfgPath, name }), changed: () => boardLater() }), copies = new Map() // computer -> up to which change it has the board
+const sample = cfg.sample ? await import('../examples/board.mjs') : null
+if (cfg.sample) try { board.begin() } catch { /* this Node has no SQLite: the page says so */ }
+if (cfg.sample) for (const { by, ...what } of sample.posts(Date.now())) board.sample(what, by)
+if (cfg.sample) for (const { by, ...what } of sample.sessions()) board.sample(what, by)
+let boardSoon = null, shownTo = 0
+const boardLater = () => { boardSoon ||= setTimeout(() => { boardSoon = null; boardNow(); for (const id of links.keys()) tellBoard(id) }, 100) }
+/** A page takes this for a beat when it is of an older version. */
+const boardNews = (r) => { const n = board.news(r); return { beat: true, board: { id: board.about()?.id || null, r: n?.r || 0, full: n?.full ?? true, items: n?.items || [], ...board.more() } } }
+function boardNow() { const n = boardNews(shownTo); shownTo = n.board.r; push(n) }
+/** Brings a computer's copy of the board up to date, in parts. Resolves once it has what there was when this was asked. */
+function tellBoard(id) {
+  const ask = links.get(id), m = machines.get(id), about = board.about(); if (!ask || !m?.board || !about) return Promise.resolve()
+  let c = copies.get(id); if (c?.ask !== ask) copies.set(id, c = { ask, r: null, last: Promise.resolve() })
+  return (c.last = c.last.then(async () => {
+    if (links.get(id) !== ask) return
+    const n = board.news(c.r); if (!n || (c.r !== null && !n.items.length)) return
+    let items = n.items, full = n.full
+    do {
+      let size = 0, k = 0; while (k < items.length && (k === 0 || size < 200000)) { size += JSON.stringify(items[k]).length; k += 1 } // a computer reads lines of a million signs at most
+      const part = items.slice(0, k), r = await ask({ req: randomUUID(), do: 'board', hub: { id: about.id, name }, me: { id, name: m.name }, full, more: k < items.length, items: part }); items = items.slice(k); full = false
+      if (r.error) { c.r = null; setTimeout(() => tellBoard(id), 30000).unref(); return }
+    } while (items.length)
+    c.r = n.r; board.reached(id, n.items.filter((x) => !x.gone).map((x) => x.n))
+  }))
+}
+/** What a session asked, by way of its computer. That computer is named as the hub knows it. */
+async function boardAsk(id, { id: which, what }) {
+  let answer; try { answer = board.ask(what.do === 'post' ? { ...what, id: which } : what, { agent: what.by?.agent, id: what.by?.id, machine: id, on: machines.get(id)?.name || id }) } catch (e) { answer = { error: String(e.message || e).slice(0, 400) } }
+  if (!what.quiet && !answer.error && what.do !== 'find' && what.do !== 'thread') await tellBoard(id) // so that who posted reads its own post
+  links.get(id)?.({ req: randomUUID(), do: 'answered', id: which, answer })
+}
 const cardsNow = (all) => cards(all, Date.now(), queue.view(), rule())
 /** How often a session may be compacted, and the ones that may go on all the same. */
 const rule = () => ({ limit: cfg.compactions === 'none' ? 0 : Number.isInteger(cfg.compactions) && cfg.compactions > 0 ? cfg.compactions : COMPACT, on: cfg.compacted && typeof cfg.compacted === 'object' ? cfg.compacted : {} })
@@ -78,8 +112,9 @@ function connect(m, wait = 1000) {
     if (!d) { errText = 'this computer sent something that is not from a collector'; return }
     heard = Date.now(); state.lastSeen = heard
     let changed = !state.online
+    if (d.type === 'board') { if (good) boardAsk(m.id, d); return }
     if (d.type === 'reply') { asked.get(d.req)?.({ error: d.error, found: d.found, brief: d.brief }); return }
-    if (d.type === 'hello') { good = true; read.clear(); links.set(m.id, ask); state.canStart = d.canStart; state.room = d.room; limits = d.limits; state.reads = Object.keys(limits); for (const k of Object.keys(state.sources)) if (state.reads.length && !state.reads.includes(k)) delete state.sources[k]; Object.assign(state, { online: true, error: null, host: d.host, agents: d.agents, platform: d.platform }); changed = true }
+    if (d.type === 'hello') { good = true; read.clear(); links.set(m.id, ask); state.canStart = d.canStart; state.room = d.room; state.board = d.board; limits = d.limits; state.reads = Object.keys(limits); for (const k of Object.keys(state.sources)) if (state.reads.length && !state.reads.includes(k)) delete state.sources[k]; Object.assign(state, { online: true, error: null, host: d.host, agents: d.agents, platform: d.platform }); changed = true; if (d.board) tellBoard(m.id) }
     if (!good) return
     const s = state.sources[d.source]
     if (d.type === 'data') {
@@ -195,6 +230,13 @@ const HERE = {
     const s = chatOn({ machine, source, id }), k = `${machine}|${id}`; if (freshening.has(k)) throw new Error('A fresh session is being made ready already')
     freshening.add(k); try { return await freshChat(s, { machine, source, id }) } finally { freshening.delete(k) }
   },
+  // The person's own part in the message board. As everywhere on this page, a program that runs as the person could ask this too: sessions are told that a post marked as the person's proves nothing.
+  say: ({ prompt, options, id, name: project, from }) => { if (id && id !== 'general' && !boardChannels().has(id)) throw new Error('There is no such channel'); return board.ask({ do: 'post', id: randomUUID(), kind: options || 'update', text: prompt, channel: id || 'general', project: boardChannels().get(id) || project, reply: from || null }, { person: true }) },
+  settle: ({ id }) => { board.ask({ do: 'resolve', n: id }, { person: true }) },
+  unsay: ({ id }) => { board.ask({ do: 'drop', n: id }, { person: true }) },
+  boardfind: ({ prompt }) => board.ask({ do: 'find', words: prompt }, { person: true }),
+  boardthread: ({ id }) => board.ask({ do: 'thread', n: id }, { person: true }),
+  boardcopy: () => { const d = new Date(), to = join(dirname(boardFile({ path: cfgPath, name })), `board-copy-${d.toISOString().slice(0, 19).replace(/[T:]/g, '-')}.sqlite`); board.copy(to); return { path: to } },
   hubs: async () => ({ hubs: await hubs() }),
   hub: async ({ name: which }) => {
     if (which && !isName(which)) throw new Error('Use small letters, digits and "-" for its name')
@@ -203,7 +245,9 @@ const HERE = {
     if (!r.ok) throw new Error(r.err); return { hubs: await hubs() }
   },
 }
-const CHANGES = ['connect', 'off', 'on', 'remove', 'hub', 'phone', 'queue', 'queuenow', 'queuefirst', 'queuedrop', 'queuepause', 'queuego', 'compactions', 'goon', 'fresh'] // refused by a hub over sample data
+/** The channels of the projects that use this board: key -> name. */
+const boardChannels = () => new Map([...machines.values()].flatMap((m) => (m.sources.board?.data?.items || []).filter((p) => p.on === 'here').map((p) => [p.channel, p.project])))
+const CHANGES = ['say', 'settle', 'unsay', 'boardcopy', 'connect', 'off', 'on', 'remove', 'hub', 'phone', 'queue', 'queuenow', 'queuefirst', 'queuedrop', 'queuepause', 'queuego', 'compactions', 'goon', 'fresh'] // refused by a hub over sample data
 /** Starts, answers or stops a task, or changes the hub's computers. Only this page may ask: a browser names the page a request comes from in Origin. */
 function act(req, res) {
   const say = (code, o) => { if (!res.headersSent) res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(o)) }
@@ -223,6 +267,7 @@ function act(req, res) {
     if (cfg.sample) return say(409, { error: 'This is sample data. Start your own hub to do this' })
     const ask = links.get(b.machine)
     if (!ask) return say(409, { error: 'That computer is not connected now' })
+    if (b.do === 'boardin' && b.options === 'on') try { board.begin(); await tellBoard(b.machine) } catch (e) { return say(409, { error: e.message }) }
     const r = await ask({ req: randomUUID(), do: b.do, id: b.id, agent: b.agent, cwd: b.cwd, mode: b.mode, prompt: b.prompt, anyway: b.anyway, scope: b.scope, group: b.group, source: b.source, from: b.from, options: b.options })
     say(r.error ? 409 : 200, r)
   }
@@ -237,7 +282,7 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
     clients.add(res); res.on('close', () => clients.delete(res)).on('error', () => clients.delete(res))
     for (const m of machines.values()) send(res, m)
-    send(res, network())
+    send(res, network()); send(res, boardNews(null))
     return
   }
   if (req.url === '/api/state') return json([...machines.values()])
@@ -271,9 +316,10 @@ setInterval(() => {
   if (n.length) tell(n, { alerts: cfg.alerts !== false, alertCommand }).catch((e) => console.error(`An alert could not be sent: ${e.message}`))
 }, Math.min(5000, quietMs))
 if (!cfg.sample) setInterval(() => { if (!stopping) try { queue.tick() } catch (e) { console.error(`The queue could not go on: ${e.message}`) } }, 2000)
+setInterval(() => { if (!stopping) board.tick() }, 5000)
 async function stop() {
   if (stopping) return
-  stopping = true; queue.close()
+  stopping = true; queue.close(); board.close()
   for (const c of children) { c.stdin.end(); c.kill() }
   const others = stopAll() // a check or a look that is still going
   const until = Date.now() + 1500

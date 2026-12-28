@@ -3,7 +3,7 @@
 // It is on its own: the hub and the collector can stop or restart without stopping the agent.
 import { spawn, spawnSync } from 'node:child_process'
 import { createWriteStream, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { agentOf } from './agents/index.mjs'
 import { leaveDesktop } from './desktop.mjs'
@@ -25,7 +25,8 @@ const beat = () => writeFileSync(file('beat'), String(Date.now()), { mode: 0o600
 beat()
 
 const env = { ...process.env }
-for (const k of Object.keys(env)) if (/^(CLAUDECODE$|CLAUDE_(?!CONFIG_DIR$)|AI_AGENT$|SWARM_|XPC_SERVICE_NAME$)/.test(k)) delete env[k] // not a part of another session
+for (const k of Object.keys(env)) if (/^(CLAUDECODE$|CLAUDE_(?!CONFIG_DIR$)|AI_AGENT$|SWARM_|XPC_SERVICE_NAME$|CODEX_THREAD_ID$)/.test(k)) delete env[k] // not a part of another session
+Object.assign(env, { SWARM_AGENT: task.agent, SWARM_TASK: task.id || basename(dir) }) // who it is, for "swarm board" in its terminal
 env.PATH = [...new Set([dirname(process.execPath), ...(env.PATH || env.Path || '').split(delimiter), ...(win ? [] : ['/usr/local/bin', '/opt/homebrew/bin', join(homedir(), '.local', 'bin')])])].filter(Boolean).join(delimiter)
 const [cmd, ...first] = task.command
 // Who is running is written down so that a later stop or reply can find them when this process is gone (tasks.mjs endOld).

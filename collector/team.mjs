@@ -26,7 +26,7 @@ export const nothingAllowed = (home) => writeTeam(home, {})
 const NAME = 'swarm', server = join(dirname(fileURLToPath(import.meta.url)), 'mcp.mjs')
 export const LINKED = ['Claude', 'Codex'] // the ones that say which chat a request comes from
 /** Node by a name that stays when Node is updated. */
-function node() {
+export function node() {
   const now = realpathSync(process.execPath)
   return ['/usr/local/bin/node', '/opt/homebrew/bin/node', '/usr/bin/node'].find((p) => { try { return realpathSync(p) === now } catch { return false } }) || process.execPath
 }

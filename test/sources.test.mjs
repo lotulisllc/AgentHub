@@ -48,7 +48,7 @@ test('Codex: old folders, long files, growth, more than 25 sessions and unreadab
   for (let i = 0; i < 30; i += 1) writeFileSync(join(day, `${i}.jsonl`), meta(`s${i}`) + ev('task_started'))
   const f = join(day, 'long.jsonl'), filler = ev('token_count', { x: 'y'.repeat(1000) }).repeat(600)
   writeFileSync(f, meta('long') + ev('task_started') + ev('task_complete') + filler)
-  const bad = join(day, 'bad.jsonl'), past = Date.now() / 1000 - 60; writeFileSync(bad, 'not json\n'); utimesSync(bad, past, past)
+  const bad = join(day, 'bad.jsonl'), past = Date.now() / 1000 - 60; writeFileSync(bad, 'not json\n'); utimesSync(bad, past, past); const none = join(day, 'none.jsonl'); writeFileSync(none, ''); utimesSync(none, past, past)
   const read = codexReader(home), state = (r) => r.items.find((x) => x.id === 'long').state
   const one = read()
   assert.equal(one.items.length, 31); assert.equal(state(one), 'done'); assert.equal(one.problems.length, 1)

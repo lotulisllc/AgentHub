@@ -57,6 +57,7 @@ export function codexReader(home, { runs = () => false } = {}) { // runs(id): wh
       let st
       try { st = statSync(p) } catch (e) { files.delete(p); if (e.code !== 'ENOENT') problems.push(`${p}: ${e.code}`); continue }
       if (now - st.mtimeMs >= DAY) { files.delete(p); continue }
+      if (!st.size) continue // Codex ended before it began: there is nothing to show
       const key = `${st.size}:${st.mtimeMs}`
       let f = files.get(p)
       try {

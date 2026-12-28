@@ -1,4 +1,4 @@
-// A made-up computer, to see the board without any agent:  AGENT_HUB_CONFIG=examples/demo.json npm start
+// A made-up computer, to see the board without any agent:  SWARM_CONFIG=examples/demo.json npm start
 if (process.argv[2] === 'network') { // what a look and a scan of the made-up network find: the hub's "networkCommand"
   const pc = { name: 'Bakery till', address: '10.0.0.21', services: ['Remote login (SSH)', 'File sharing'], from: ['Scan'] }, mini = { name: 'Mac mini', host: 'mac-mini.local', address: '10.0.0.14', services: ['Remote login (SSH)', 'Screen sharing'], from: ['Bonjour'] }
   const old = { name: 'Old laptop', host: 'old-laptop', address: '10.0.0.30', services: ['File sharing'], from: ['SSH settings'], problem: 'It was reached, but Node 20 or later was not found on it', todo: 'Install it there from nodejs.org, then try again' }
@@ -80,5 +80,5 @@ const HEALTH = {
 }
 const CAN = { laptop: ['Claude', 'Codex', 'Gemini', 'Grok', 'Mistral'], desktop: ['Claude', 'Codex', 'Home model'] }
 const now = () => { say({ type: 'data', source: 'health', data: HEALTH[which] }); for (const [source, d] of Object.entries({ tasks: [], usage: [], ...DATA[which]() })) say({ type: 'data', source, data: ['work', 'team', 'ai'].includes(source) ? d : { items: d, problems: [] } }) }
-say({ type: 'hello', host: which, platform: 'darwin', agents: CAN[which], canStart: CAN[which], limits: { ai: 60000, activity: 60000, others: 60000, usage: 60000, tasks: 60000, health: 60000, claude: 60000, codex: 60000, mistral: 60000, git: 60000, docs: 60000, notes: 60000, team: 60000, work: 60000 } })
+say({ type: 'hello', room: 3, host: which, platform: 'darwin', agents: CAN[which], canStart: CAN[which], limits: { ai: 60000, activity: 60000, others: 60000, usage: 60000, tasks: 60000, health: 60000, claude: 60000, codex: 60000, mistral: 60000, git: 60000, docs: 60000, notes: 60000, team: 60000, work: 60000 } })
 now(); setInterval(now, 10000); setInterval(() => say({ type: 'beat' }), 2000); process.stdin.on('end', () => process.exit()).resume()

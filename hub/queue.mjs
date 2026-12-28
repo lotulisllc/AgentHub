@@ -129,7 +129,7 @@ export function workQueue({ file = null, begin = null, all, ask, changed = () =>
     if (!e.machine && !fresh(m, 'git')) return no(`${m.name} is still being read`) // its folder may be another project's by now
     if (!m.canStart) return no(`Starting tasks is off on ${m.name}`, true)
     if (!m.canStart.includes(e.agent)) return no(`${e.agent} is not ready on ${m.name}`, true)
-    if (m.room == null) return no(`${m.name} has an older Agent Hub, which cannot take work from the queue. Update the folder there`, true)
+    if (m.room == null) return no(`${m.name} has an older Swarm, which cannot take work from the queue. Update the folder there`, true)
     const last = q.holds.find((h) => h.machine === m.id && h.agent === e.agent); if (last) return { ...no(`The last one from the queue for ${e.agent} on ${m.name} went wrong${last.error ? `: ${last.error}` : ''}. Put that right, then let ${e.agent} go on`, true), broke: true }
     if (q.begun.some((b) => b.machine === m.id && b.agent === e.agent && !b.other && !told.has(b.task) && lost(b))) return no(`${m.name} is asked how the last one ended`)
     const full = limits(m, clock()).find((l) => l.agent === e.agent && !l.only && l.used >= 100); if (full) return no(`${e.agent}'s plan is used up on ${m.name}${full.resets ? `. It starts again in ${until(full.resets, clock())}` : ''}`)

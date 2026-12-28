@@ -33,7 +33,7 @@ export const TOOLS = [
   tool('read_notes', 'Read the project\'s notes', `Gives ${NOTES}: what every agent in this project should know. Read it before you begin.`, { folder }, ['folder'], { readOnlyHint: true }),
   tool('add_note', 'Add to the project\'s notes', 'Adds one short line for the next agent, with today\'s date: a decision, a rule, a known problem or what is left. Only what it could not see for itself. Never a key or password.', { folder, text: { type: 'string', description: 'One line' }, about: { type: 'string', enum: ['decision', 'rule', 'problem', 'left'], description: 'What kind of note it is' } }, ['folder', 'text', 'about'], { readOnlyHint: false, destructiveHint: false }),
 ]
-const GUIDE = 'Agent Hub lets you work together with the other coding agents on this computer. The person sees all of it on the Agent Hub page. Hand out work only when the person asked for it or agreed. Check what comes back before you rely on it: another agent can be wrong.'
+const GUIDE = 'Swarm lets you work together with the other coding agents on this computer. The person sees all of it on the Swarm page. Hand out work only when the person asked for it or agreed. Check what comes back before you rely on it: another agent can be wrong.'
 /** The checkout of a project that a folder is in. */
 const treeOf = (p, x) => p.trees.filter((t) => inside(x, t)).sort((a, b) => b.length - a.length)[0]
 /** What another agent is told. */
@@ -52,11 +52,11 @@ export function team(home, cfg, { agents = findAgents(home, cfg.agents), readers
   async function project(path, chat) {
     if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('Give the full path of the folder')
     try { if (!statSync(path).isDirectory()) throw new Error() } catch { throw new Error('That folder is not there') }
-    if (cfg.allowStart !== true) throw new Error('Starting tasks is off on this computer. The person can turn it on: "allowStart": true in collector.json in the Agent Hub folder')
+    if (cfg.allowStart !== true) throw new Error('Starting tasks is off on this computer. The person can turn it on: "allowStart": true in collector.json in the Swarm folder')
     const r = await git(path, ['worktree', 'list', '--porcelain']); if (!r.ok) throw new Error('That folder is not in a git project')
     const trees = parseWorktrees(r.out).map((w) => w.path), at = treeOf({ trees }, path); if (!at) throw new Error('That folder is not in a git project')
-    const may = mayIn(home, trees[0]); if (!may) throw new Error('Teamwork is off in this project. Only the person can turn it on, on the Agent Hub page under Teamwork')
-    const from = await openIn(chat); if (!from.some((d) => trees.some((t) => inside(d, t) || inside(t, d)))) throw new Error(`This chat is open in ${from.join(' and ') || 'a folder it does not name'}, not in that project. Only a chat that is open in the project, or in a folder that holds it, can use Agent Hub there`)
+    const may = mayIn(home, trees[0]); if (!may) throw new Error('Teamwork is off in this project. Only the person can turn it on, on the Swarm page under Teamwork')
+    const from = await openIn(chat); if (!from.some((d) => trees.some((t) => inside(d, t) || inside(t, d)))) throw new Error(`This chat is open in ${from.join(' and ') || 'a folder it does not name'}, not in that project. Only a chat that is open in the project, or in a folder that holds it, can use Swarm there`)
     return { main: trees[0], trees, at, may }
   }
   /** The agents that can do this: an added one may be only for reading, or not hold to it. */
@@ -102,7 +102,7 @@ export function team(home, cfg, { agents = findAgents(home, cfg.agents), readers
     },
     async read_notes({ folder: path }, chat) {
       const p = await project(path, chat), here = await readNotes(p.at), main = p.at === p.main ? null : await readNotes(p.main)
-      return here || main ? notesFor(p.at, p.main, false) : 'This project has no notes yet. The person can start them on the Agent Hub page under Notes.'
+      return here || main ? notesFor(p.at, p.main, false) : 'This project has no notes yet. The person can start them on the Swarm page under Notes.'
     },
     async add_note({ folder: path, text, about }, chat) {
       const p = await project(path, chat); if (chat.reads) throw new Error('This chat can only read')
@@ -120,7 +120,7 @@ export function chatOf(client, meta, env = process.env, cwd = process.cwd()) {
   return { source: '', agent: short(client, 40) || 'Another agent', id: null, reads: false, at: here }
 }
 async function serve() {
-  const path = process.env.AGENT_HUB_COLLECTOR || join(top, 'collector.json'), version = JSON.parse(readFileSync(join(top, 'package.json'), 'utf8')).version
+  const path = process.env.SWARM_COLLECTOR || join(top, 'collector.json'), version = JSON.parse(readFileSync(join(top, 'package.json'), 'utf8')).version
   // Read for each request: what the person turns off is off at once, also in chats that are open.
   const settings = () => { try { return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {} } catch { return {} } }
   const readers = [() => claude(homedir()), codexReader(homedir()), mistralReader(homedir()), terminals(homedir())], doing = new Map(); let client = '', closing = false
@@ -128,7 +128,7 @@ async function serve() {
   async function take(m) {
     if (m.method === 'notifications/cancelled') { const d = doing.get(m.params?.requestId); if (d) d.gone = true; return }
     if (m.id === undefined || typeof m.method !== 'string') return
-    if (m.method === 'initialize') { client = String(m.params?.clientInfo?.name || ''); const v = m.params?.protocolVersion; say({ id: m.id, result: { protocolVersion: KNOWN.includes(v) ? v : KNOWN[2], capabilities: { tools: {} }, serverInfo: { name: 'agent-hub', title: 'Agent Hub', version }, instructions: GUIDE } }); return }
+    if (m.method === 'initialize') { client = String(m.params?.clientInfo?.name || ''); const v = m.params?.protocolVersion; say({ id: m.id, result: { protocolVersion: KNOWN.includes(v) ? v : KNOWN[2], capabilities: { tools: {} }, serverInfo: { name: 'swarm', title: 'Swarm', version }, instructions: GUIDE } }); return }
     if (m.method === 'ping') { say({ id: m.id, result: {} }); return }
     if (m.method === 'tools/list') { say({ id: m.id, result: { tools: TOOLS } }); return }
     if (m.method !== 'tools/call') { say({ id: m.id, error: { code: -32601, message: 'Unknown method' } }); return }

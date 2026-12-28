@@ -14,7 +14,7 @@ import { cards, limits, suggested, tightest, toReview, workers } from '../hub/ca
 import { checked } from '../hub/check.mjs'
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms)), win = process.platform === 'win32', HOUR = 3600000
-const temp = (t) => { const d = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-hub-'))); t.after(() => rmSync(d, { recursive: true, force: true, maxRetries: 5 })); return d }
+const temp = (t) => { const d = realpathSync.native(mkdtempSync(join(tmpdir(), 'swarm-'))); t.after(() => rmSync(d, { recursive: true, force: true, maxRetries: 5 })); return d }
 const g = (dir, ...x) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.autocrlf=false', ...x], { stdio: ['ignore', 'pipe', 'ignore'] }).toString()
 function repo(dir) { mkdirSync(dir, { recursive: true }); g(dir, 'init', '-q', '-b', 'main'); g(dir, 'config', 'core.autocrlf', 'false'); writeFileSync(join(dir, 'a.txt'), 'one\n'); g(dir, 'add', '.'); g(dir, 'commit', '-q', '-m', 'first'); return dir }
 const lines = (...x) => x.map((o) => JSON.stringify(o)).join('\n') + '\n'
@@ -84,11 +84,11 @@ if(/^wait/.test(p)){say({type:'assistant',message:{content:[{type:'text',text:'b
 if(/^full/.test(p)){say({type:'result',is_error:true,result:'You have hit your usage limit'});return}
 say({type:'result',is_error:false,result:(/^Review the changes/.test(p)?'Verdict: changes needed\\n':'')+process.argv.includes('Read,Grep,Glob')+' '+p.length})})`
 function setup(t, more = {}) {
-  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-hub-'))), work = repo(join(home, 'work')), fake = join(home, 'fake.cjs'), run = [process.execPath, fake]; writeFileSync(fake, FAKE)
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'swarm-'))), work = repo(join(home, 'work')), fake = join(home, 'fake.cjs'), run = [process.execPath, fake]; writeFileSync(fake, FAKE)
   const list = taskList(home, { agents: { Claude: run }, knows: (p) => p === work, ...more }), get = (id) => list.list().items.find((x) => x.id === id)
   t.after(async () => { for (const x of list.list().items) if (x.state === 'working') { await list.stop({ id: x.id }).catch(() => {}); for (let i = 0; i < 160 && get(x.id).state === 'working'; i += 1) await wait(50) } await wait(win ? 1000 : 100); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) }) // only when every agent has ended: Windows keeps the folder of a running program
   const until = async (id, f) => { for (let i = 0; i < 200; i += 1) { const x = get(id); if (x && f(x)) return x; await wait(50) } assert.fail(`never: ${JSON.stringify(get(id))}`) }
-  const told = (id) => { const d = join(home, '.agent-hub', 'tasks', id), n = readdirSync(d).find((x) => x.startsWith('input-')); if (!win) assert.equal(statSync(join(d, n)).mode & 0o77, 0); return readFileSync(join(d, n), 'utf8') }
+  const told = (id) => { const d = join(home, '.swarm', 'tasks', id), n = readdirSync(d).find((x) => x.startsWith('input-')); if (!win) assert.equal(statSync(join(d, n)).mode & 0o77, 0); return readFileSync(join(d, n), 'utf8') }
   const start = async (prompt) => { const id = randomUUID(); await list.start({ id, agent: 'Claude', cwd: work, mode: 'edit', prompt }); return id }
   return { home, work, list, until, told, start }
 }
@@ -116,7 +116,7 @@ test('a handover passes on what was asked and answered, and takes the old card a
 })
 test('work that goes on is not handed over, and a stalled one is ended first', { skip: win }, async (t) => {
   const s = setup(t), id = await s.start('wait'), over = (o) => { const n = randomUUID(); return s.list.handoff({ id: n, agent: 'Claude', mode: 'edit', prompt: 'go on', source: 'tasks', from: id, ...o }).then(() => n) }; await s.until(id, (x) => x.last === 'begun')
-  await assert.rejects(over(), /still working/); const p = join(s.home, '.agent-hub', 'tasks', id), who = JSON.parse(readFileSync(join(p, 'who.json'), 'utf8')), alive = (n) => { try { process.kill(n, 0); return true } catch { return false } }
+  await assert.rejects(over(), /still working/); const p = join(s.home, '.swarm', 'tasks', id), who = JSON.parse(readFileSync(join(p, 'who.json'), 'utf8')), alive = (n) => { try { process.kill(n, 0); return true } catch { return false } }
   process.kill(who.runner.pid, 'SIGKILL'); await wait(200); utimesSync(join(p, 'beat'), 1, 1); assert.equal(alive(who.agent.pid), true)
   await assert.rejects(s.start('beside it'), /may still be changing files/)
   const next = await over(); assert.equal(alive(who.agent.pid), false); assert.equal(s.list.list().items.find((x) => x.id === id).state, 'stopped'); await s.until(next, (x) => x.state === 'done')

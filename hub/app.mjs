@@ -1,7 +1,7 @@
 import { AGENTS, STATIONS, ago, awaited, cards, count, data, folder, fresh, health, limits, places, reading, same, sessions, stations, suggested, tightest, toReview, workers, until, writersIn, NAMES } from './cards.mjs'
 
 // How this page reaches the hub: by itself in a browser or a window of its own, through the extension in VS Code and Cursor.
-const editor = globalThis.agentHubEditor, waiting = new Map()
+const editor = globalThis.swarmEditor, waiting = new Map()
 let here = editor?.getState()?.view || '', asked = 0
 const viaEditor = (type, body) => new Promise((resolve, reject) => {
   const id = asked += 1, done = (f, v) => { clearTimeout(timer); waiting.delete(id); f(v) }, timer = setTimeout(() => done(reject, new Error('no answer')), 70000)
@@ -105,7 +105,7 @@ function openCard(c) {
   panel(c.title, detail, next, acts); shown = { key: c.key, detail, acts, look, hand, card: c }; fillPanel(boardNow())
 }
 const HELP = { clash: 'Let one finish or stop it first, or give one of them its own copy of the project (git worktree).', git: 'To commit or push this, open that folder in VS Code, or start a task there.', order: 'Orders are changed in the studio, not here.', session: 'Answer this session in the window it runs in.' }
-const helps = (m) => !!(m?.online && m.canStart?.length && m.reads.includes('usage')) // an older Agent Hub there cannot review or hand over
+const helps = (m) => !!(m?.online && m.canStart?.length && m.reads.includes('usage')) // an older Swarm there cannot review or hand over
 /** The other reviews of the very same changes. */
 const siblings = (t) => t?.from?.kind === 'review' && t.from.group ? sessions(M.get(t.machine) || { sources: {} }, 'tasks').filter((x) => x.id !== t.id && x.from?.group === t.from.group) : []
 function fillPanel(list) {
@@ -137,7 +137,7 @@ $('pause').onclick = () => act({ do: 'queuepause', options: net?.queue?.paused ?
 function openStart(from) {
   const able = machines().filter((m) => m.online && m.canStart?.length)
   if (!able.length) {
-    panel('New task', el('p', '', 'No connected computer lets the hub start tasks yet.'), el('p', '', 'On each computer where it may, set "allowStart": true in collector.json in the Agent Hub folder, then restart the hub.')); return
+    panel('New task', el('p', '', 'No connected computer lets the hub start tasks yet.'), el('p', '', 'On each computer where it may, set "allowStart": true in collector.json in the Swarm folder, then restart the hub.')); return
   }
   const what = el('textarea'); what.rows = 6; what.maxLength = 50000
   if (from) what.value = from.review ? 'Put right what this review found. If a finding is wrong, leave it and say why.' : 'Go on with this work from where it stopped, and finish it.'
@@ -253,7 +253,7 @@ function openNotes(machine, path) {
 }
 
 // Chats that hand out work to other agents.
-const ALLOW = [['off', 'Nothing'], ['read', 'Work that only reads'], ['edit', 'Work that may change files']], LINK = { on: 'Connected', old: 'Connected to another copy of Agent Hub', off: 'Not connected' }
+const ALLOW = [['off', 'Nothing'], ['read', 'Work that only reads'], ['edit', 'Work that may change files']], LINK = { on: 'Connected', old: 'Connected to another copy of Swarm', off: 'Not connected' }
 const SERVER = { ollama: 'Ollama', lmstudio: 'LM Studio' }
 let teamSaid = null // what the last press on this page came to: [tone, text]
 async function teamAsk(body, control, done) {
@@ -326,7 +326,7 @@ function openStation(c) {
       if (!now) return [el('p', 'go', form ? 'It is now one of this hub\'s computers.' : 'It is no longer one of this hub\'s computers.')]
       if (i) return [el('div', TONE[now.state] || 'dim', now.state), own ? el('p', '', 'The computer this hub runs on. Connect it to see the sessions here.') : el('p', '', [i.kind, i.address, i.host !== i.address ? i.host : ''].filter(Boolean).join(' · ')),
         i.services.length ? el('p', 'dim', `Offers: ${i.services.join(', ')}`) : null,
-        ...(i.checking ? [el('p', '', 'Trying its SSH login, then looking for Node and Agent Hub on it.')] : i.problem ? [el('p', '', i.problem), el('p', 'ask', i.todo), i.run ? command(i.run) : null] : own ? [] : [el('p', '', 'To connect it, the hub logs in over SSH with your key. It needs remote login turned on, Node, and this folder. If something is missing, the card says what to do.')])]
+        ...(i.checking ? [el('p', '', 'Trying its SSH login, then looking for Node and Swarm on it.')] : i.problem ? [el('p', '', i.problem), el('p', 'ask', i.todo), i.run ? command(i.run) : null] : own ? [] : [el('p', '', 'To connect it, the hub logs in over SSH with your key. It needs remote login turned on, Node, and this folder. If something is missing, the card says what to do.')])]
       return [el('div', TONE[now.state] || (now.state === 'offline' ? 'bad' : 'dim'), now.state), el('p', 'dim', m.type === 'local' ? 'The computer this hub runs on' : m.to ? `Reached over SSH as ${m.to}` : 'Reached with a command of your own'),
         m.off ? el('p', '', 'The hub does not watch it until you connect it again. Agents on it are not affected.') : !m.online ? el('p', '', m.error || 'Connecting') : null,
         ...(h && m.online ? [el('p', '', h.facts.join(' · ')), meters(h), ...h.wrong.map((w) => el('p', 'warn', w)), el('p', '', busy(m)), el('p', '', m.agents.length ? `Agents: ${m.agents.join(', ')}` : 'No agents were found in VS Code there'), el('p', 'dim', m.canStart ? `The hub may start: ${m.canStart.join(', ') || 'none that were found'}` : 'The hub may only watch here. To start tasks, set "allowStart": true in collector.json on it')] : [])]
@@ -405,7 +405,7 @@ const PAGES = {
     return [el('h3', all.length > 1 ? 'big' : '', m.name), ...unread(m, 'ai'), old(m, ...AGENTS), table(['AI', '', 'State', 'Working', 'Open', ''], rows, [3, 4]),
       ...(m.online && !m.canStart ? [el('div', 'ask', 'To give them work from here, set "allowStart": true in collector.json on that computer, then restart the hub.')] : []),
       ...(ai ? [el('h3', '', 'Models on this computer'), ai.models.length ? table(['Model', 'In', ''], ai.models.map((x) => [x.model, SERVER[x.server] || x.server, plus(x)])) : el('div', 'dim', ai.items.some((a) => a.kind === 'model') ? 'No others were found' : 'None were found. When Ollama or LM Studio runs there, its models show here.'),
-        el('div', 'dim', 'Any other AI with a command is added in a terminal on that computer. "agent-hub ai" says how.')] : []),
+        el('div', 'dim', 'Any other AI with a command is added in a terminal on that computer. "swarm ai" says how.')] : []),
       el('h3', '', 'Open sessions'), open.length ? table(['Session', 'Agent', 'State', 'Last active'], open.map((s) => [s.title, s.agent, toned(s.state), ago(s.at)])) : el('div', 'dim', 'None')]
   })],
   Usage: (all) => {
@@ -414,7 +414,7 @@ const PAGES = {
     return [el('div', 'dim', 'How much of each plan is used, as the agent itself last wrote it down. The hub asks no service, so a figure can be old: "Seen" says how old. More may be used by now.'), ...all.filter((m) => !m.off).flatMap((m) => {
       const items = data(m, 'usage')?.items || [], plans = limits(m), none = items.filter((u) => !u.limits.length).map((u) => u.agent), spent = items.filter((u) => u.tokens)
       return [el('h3', '', all.length > 1 ? `Plan limits on ${m.name}` : 'Plan limits'), ...unread(m, 'usage'), old(m, 'usage'),
-        !m.sources.usage ? el('div', 'dim', !m.online ? 'Not connected' : m.reads.includes('usage') ? 'Reading' : 'It has an older Agent Hub, which does not report this') : plans.length ? table(['Agent', 'Limit', '', 'Used', 'Starts again', 'Seen'], plans.map((l) => [l.agent, l.name.replace(/^./, (x) => x.toUpperCase()) + (l.only ? `, ${l.only} only` : ''), l.used == null ? '' : bar(l.used), l.used == null ? 'Not known yet' : `${l.used}%`, l.used == null ? 'Has started again since' : l.resets ? `in ${until(l.resets)}` : '', l.at ? past(l.at) : '']), [3]) : el('div', 'dim', 'No agent here has written down a limit'),
+        !m.sources.usage ? el('div', 'dim', !m.online ? 'Not connected' : m.reads.includes('usage') ? 'Reading' : 'It has an older Swarm, which does not report this') : plans.length ? table(['Agent', 'Limit', '', 'Used', 'Starts again', 'Seen'], plans.map((l) => [l.agent, l.name.replace(/^./, (x) => x.toUpperCase()) + (l.only ? `, ${l.only} only` : ''), l.used == null ? '' : bar(l.used), l.used == null ? 'Not known yet' : `${l.used}%`, l.used == null ? 'Has started again since' : l.resets ? `in ${until(l.resets)}` : '', l.at ? past(l.at) : '']), [3]) : el('div', 'dim', 'No agent here has written down a limit'),
         none.length ? el('div', 'dim', `${none.join(' and ')} ${none.length === 1 ? 'does' : 'do'} not write down a limit here`) : '',
         ...(spent.length ? [el('h3', '', all.length > 1 ? `Tokens on ${m.name}, last 24 hours` : 'Tokens, last 24 hours'), table(['Agent', 'Sessions', 'New input', 'Input from cache', 'Output'], spent.map((u) => [u.agent + (u.tokens.whole ? ' *' : ''), u.tokens.sessions, big(u.tokens.in), big(u.tokens.cached), big(u.tokens.out)]), [1, 2, 3, 4]), spent.some((u) => u.tokens.whole) ? el('div', 'dim', '* Counted over the whole of each session that was active in that time') : ''] : [])]
     })]
@@ -438,12 +438,12 @@ const PAGES = {
     const items = [...notesOf(m)].sort((a, b) => (b.at || 0) - (a.at || 0) || a.project.localeCompare(b.project)), open = (n) => button(n.text === null ? 'Start notes' : 'Open', () => openNotes(m.id, n.path))
     const gist = (n) => n.text === null ? el('span', 'dim', 'None yet') : count(n.text.split('\n').filter((x) => x.trim() && !x.startsWith('#')).length, 'line', 'lines')
     return [all.length > 1 ? el('h3', '', m.name) : '', ...unread(m, 'notes'), old(m, 'notes'), items.length ? table(['Project', 'Notes', 'Changed', 'Chats in VS Code are told', ''], items.map((n) => [n.project, gist(n), n.at ? past(n.at) : '', n.text === null ? '' : n.told.length === 2 ? 'Yes' : n.told.length ? `Only by ${n.told[0]}` : 'No', open(n)]))
-      : el('div', 'dim', !m.online ? 'Not connected' : !m.reads.includes('notes') ? 'It has an older Agent Hub, which does not know notes' : fresh(m, 'git') ? 'No projects were found' : 'Still finding your projects')]
+      : el('div', 'dim', !m.online ? 'Not connected' : !m.reads.includes('notes') ? 'It has an older Swarm, which does not know notes' : fresh(m, 'git') ? 'No projects were found' : 'Still finding your projects')]
   })],
   Teamwork: (all) => [el('div', 'dim', 'Your own Claude and Codex chats can hand out work to the other agents, get the answer back in the same chat, and use the project\'s notes. You ask for it in the chat, for one: "have Codex build this and Mistral check it". Everything shows on the board.'), teamSaid ? el('div', teamSaid[0], teamSaid[1]) : '', ...all.filter((m) => !m.off).flatMap((m) => {
     const d = data(m, 'team'), may = !!(m.online && m.canStart && fresh(m, 'team')), lately = sessions(m, 'tasks').filter((t) => t.from?.kind === 'asked'), on = d?.links.some((l) => l.state === 'on')
     const head = all.length > 1 ? [el('h3', 'big', m.name)] : []
-    if (!d) return [...head, el('div', 'dim', !m.online ? 'Not connected' : !m.reads.includes('team') ? 'It has an older Agent Hub, which does not know teamwork' : 'Reading')]
+    if (!d) return [...head, el('div', 'dim', !m.online ? 'Not connected' : !m.reads.includes('team') ? 'It has an older Swarm, which does not know teamwork' : 'Reading')]
     const linker = (l) => { const b = button(l.state === 'on' ? 'Disconnect' : 'Connect', () => teamAsk({ do: 'link', machine: m.id, agent: l.agent, options: l.state === 'on' ? 'off' : 'on' }, b, l.state === 'on' ? `${l.agent}'s new chats no longer have the tools` : `Done. ${l.agent} has the tools in every new chat. A chat that is open now does not have them yet`)); b.disabled = !may; return b }
     const chooser = (p) => { const s = el('select', '', ...ALLOW.map(([v, label]) => { const o = el('option', '', label); o.value = v; return o })); s.value = p.may || 'off'; s.disabled = !may; s.setAttribute('aria-label', `What chats may hand out in ${p.project}`); s.onchange = () => teamAsk({ do: 'team', machine: m.id, cwd: p.path, options: s.value }, s, s.value === 'off' ? `Nothing more is handed out in ${p.project}. What runs now goes on` : `Chats in ${p.project} may now hand out ${s.value === 'edit' ? 'work that may change files' : 'work that only reads'}`); return s }
     const opener = (t) => button('Open', () => { const c = boardNow().find((k) => k.task?.id === t.id); if (c) openCard(c) })
@@ -462,7 +462,7 @@ function draw() {
   $('machines').replaceChildren(...all.filter((m) => !m.off).map((m) => el('span', m.online ? 'go' : 'bad', m.name + (m.online ? ' online' : ` offline${m.lastSeen ? `, seen ${ago(m.lastSeen).replace(/^now$/, 'just now').replace(/(min|h|d)$/, '$1 ago')}` : ''}`))), ...(waits.length ? [el('span', 'dim', `First reading under way: ${[...new Set(waits)].map((s) => NAMES[s]).join(', ')}`)] : []))
   const on = all.flatMap((m) => fresh(m, 'work') ? (data(m, 'work')?.lanes || []).filter((l) => l.status === 'on').map((l) => l.lane.toUpperCase() + (all.length > 1 ? ` (${m.name})` : '')) : [])
   $('lanes').textContent = on.length ? `Lanes on: ${on.join(', ')}` : ''
-  const own = net?.sample ? 'Agent Hub (sample data)' : net?.hub ? `Agent Hub: ${net.hub}` : 'Agent Hub'; if (document.title !== own) { document.title = own; document.querySelector('h1').textContent = own }
+  const own = net?.sample ? 'Swarm (sample data)' : net?.hub ? `Swarm: ${net.hub}` : 'Swarm'; if (document.title !== own) { document.title = own; document.querySelector('h1').textContent = own }
   const n = { Computers: all.filter((m) => m.online).length || undefined, Network: net?.items.length || undefined, Tasks: every.filter((c) => c.col !== 'done').length, Agents: all.flatMap(sess).filter((s) => !s.over).length }
   sync($('nav'), VIEWS.map((v) => ({ key: v, make: () => { const b = el('button', '', v, el('span')); b.onclick = () => { goTo(slug(v)) }; return b }, fill: (b) => { b.lastChild.textContent = n[v] ?? ''; if (v === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current') } })))
   const board = view === 'Tasks'

@@ -1,4 +1,4 @@
-// Agent Hub in a window of its own on a Mac. windows/app.mjs builds it; Info.plist holds where the hub and Node are.
+// Swarm in a window of its own on a Mac. windows/app.mjs builds it; Info.plist holds where the hub and Node are.
 import Cocoa
 import WebKit
 
@@ -18,7 +18,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         web.navigationDelegate = self
         web.uiDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = info("HubName").isEmpty ? "Agent Hub" : "Agent Hub: " + info("HubName")
+        window.title = info("HubName").isEmpty ? "Swarm" : "Swarm: " + info("HubName")
         window.minSize = NSSize(width: 420, height: 360)
         window.contentView = web
         window.center()
@@ -37,19 +37,19 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     @objc func connect() {
         if starting { return }
         starting = true
-        message("Starting Agent Hub")
+        message("Starting Swarm")
         DispatchQueue.global().async {
             let p = Process(), out = Pipe(), err = Pipe()
             let node = [info("HubNode"), "/usr/local/bin/node", "/opt/homebrew/bin/node"].first { FileManager.default.isExecutableFile(atPath: $0) }
-            var said = "", wrong = "Node was not found. Run agent-hub app in Terminal again."
+            var said = "", wrong = "Node was not found. Run swarm app in Terminal again."
             if let node = node {
                 p.executableURL = URL(fileURLWithPath: node)
-                p.arguments = [info("HubTop") + "/bin/agent-hub.mjs"] + (info("HubName").isEmpty ? [] : ["--hub", info("HubName")]) + ["--no-open"]
+                p.arguments = [info("HubTop") + "/bin/swarm.mjs"] + (info("HubName").isEmpty ? [] : ["--hub", info("HubName")]) + ["--no-open"]
                 var env = ProcessInfo.processInfo.environment
                 env["PATH"] = info("HubPath")
-                for k in ["AGENT_HUB_NAME", "AGENT_HUB_CONFIG", "AGENT_HUB_PORT"] { env.removeValue(forKey: k) }
-                if !info("HubConfig").isEmpty { env["AGENT_HUB_CONFIG"] = info("HubConfig") }
-                if !info("HubPort").isEmpty { env["AGENT_HUB_PORT"] = info("HubPort") }
+                for k in ["SWARM_NAME", "SWARM_CONFIG", "SWARM_PORT", "AGENT_HUB_NAME", "AGENT_HUB_CONFIG", "AGENT_HUB_PORT"] { env.removeValue(forKey: k) }
+                if !info("HubConfig").isEmpty { env["SWARM_CONFIG"] = info("HubConfig") }
+                if !info("HubPort").isEmpty { env["SWARM_PORT"] = info("HubPort") }
                 p.environment = env
                 p.standardOutput = out
                 p.standardError = err
@@ -65,7 +65,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
                 if let r = said.range(of: "http://localhost:[0-9]+", options: .regularExpression), let url = URL(string: String(said[r])) {
                     self.address = url
                     self.web.load(URLRequest(url: url))
-                } else { self.message("Agent Hub could not be started.\n\n" + wrong) }
+                } else { self.message("Swarm could not be started.\n\n" + wrong) }
             }
         }
     }
@@ -88,7 +88,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             holder.submenu = m
             bar.addItem(holder)
         }
-        add("Agent Hub", [("About Agent Hub", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""), nil, ("Hide Agent Hub", #selector(NSApplication.hide(_:)), "h"), nil, ("Quit Agent Hub", #selector(NSApplication.terminate(_:)), "q")])
+        add("Swarm", [("About Swarm", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""), nil, ("Hide Swarm", #selector(NSApplication.hide(_:)), "h"), nil, ("Quit Swarm", #selector(NSApplication.terminate(_:)), "q")])
         add("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), nil, ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")])
         add("View", [("Reload", #selector(connect), "r"), ("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "")])
         add("Window", [("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), ("Close", #selector(NSWindow.performClose(_:)), "w")])

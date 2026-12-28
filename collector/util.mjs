@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import './names.mjs'
 
 /** Where Claude Code and Codex keep their things: in the home folder, or where their own setting says. */
 export const claudeDir = (home) => process.env.CLAUDE_CONFIG_DIR || join(home, '.claude'), claudeFile = (home) => join(process.env.CLAUDE_CONFIG_DIR || home, '.claude.json'), codexDir = (home) => process.env.CODEX_HOME || join(home, '.codex')
@@ -38,7 +39,7 @@ export function stepAfter(was, name, input) {
 /** Whether an agent's error says that the plan or its credit is used up. */
 export const outOfUsage = (s) => /usage.?limit|hit your .*limit|limit reached|rate_limit|insufficient_quota|credit balance/i.test(String(s || ''))
 /**
- * Runs `f` while no other program of Agent Hub on this computer holds `lock`, a folder. A lock is never taken from another:
+ * Runs `f` while no other program of Swarm on this computer holds `lock`, a folder. A lock is never taken from another:
  * breaking one safely cannot be done with files alone, and one is left behind only by a crash or a power cut within these moments.
  */
 export async function alone(lock, busy, f) {
@@ -58,7 +59,7 @@ export const short = (s, n = 220) => { const t = String(s ?? '').replace(/\s+/g,
 export const plain = (s, n) => short(String(s ?? '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/^\s*(#{1,6}|[-*])\s+/gm, '').replace(/\*\*|`/g, ''), n)
 
 // Every command started here is stopped with its own children: on a timeout, and when this process ends.
-const win = process.platform === 'win32', nested = !!process.env.AGENT_HUB_CHILD, running = new Set()
+const win = process.platform === 'win32', nested = !!process.env.SWARM_CHILD, running = new Set()
 function signal(child, name) {
   if (win) { spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }); return }
   try { process.kill(nested ? child.pid : -child.pid, name) } catch { /* already gone */ }
@@ -72,7 +73,7 @@ export async function stopAll(grace = 500) {
 }
 export const run = (cmd, args, { cwd, env = process.env, timeout = 30000, max = 32 * 1024 * 1024, windowsVerbatimArguments = false } = {}) => new Promise((resolve) => {
   // A command started by a plug-in stays in the plug-in's process group, so stopping the plug-in stops it.
-  const child = spawn(cmd, args, { cwd, env: { ...env, AGENT_HUB_CHILD: '1' }, windowsHide: true, windowsVerbatimArguments, detached: !win && !nested, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(cmd, args, { cwd, env: { ...env, SWARM_CHILD: '1' }, windowsHide: true, windowsVerbatimArguments, detached: !win && !nested, stdio: ['ignore', 'pipe', 'pipe'] })
   const out = []
   let size = 0, err = '', why = '', done = false
   const finish = (ok) => {

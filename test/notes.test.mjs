@@ -16,8 +16,8 @@ import { checked } from '../hub/check.mjs'
 import { newTopic, phoneSettings, phoneWords, send, toPhone, whenToTell } from '../hub/phone.mjs'
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms)), win = process.platform === 'win32'
-process.env.HOME = process.env.USERPROFILE = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-hub-home-'))); test.after(() => rmSync(homedir(), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })) // the lock for notes is in the home folder
-const temp = (t) => { const d = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-hub-'))); t.after(() => rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); return d }
+process.env.HOME = process.env.USERPROFILE = realpathSync.native(mkdtempSync(join(tmpdir(), 'swarm-home-'))); test.after(() => rmSync(homedir(), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })) // the lock for notes is in the home folder
+const temp = (t) => { const d = realpathSync.native(mkdtempSync(join(tmpdir(), 'swarm-'))); t.after(() => rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); return d }
 const text = (d, n = NOTES) => readFileSync(join(d, n), 'utf8')
 
 test('notes are made only when asked, and never over a change that was not seen', async (t) => {
@@ -64,7 +64,7 @@ test('the agent is told the notes, and the card shows only what the person wrote
   const id = randomUUID(); await list.start({ id, agent: 'Claude', cwd: work, mode: 'edit', prompt: 'bake' }); const x = await done(id)
   assert.equal(x.turns[0].answer, 'told: bake\n\nNOTES HERE'); assert.equal(x.turns[0].prompt, 'bake'); assert.equal(x.title, 'bake'); assert.equal(x.notes, true); assert.deepEqual(asked, [[work, true]])
   assert.equal(checked({ type: 'data', source: 'tasks', data: { items: [structuredClone(x)], problems: [] } }).data.items[0].notes, true)
-  const f = join(home, '.agent-hub', 'tasks', id); if (!win) assert.equal(statSync(join(f, readdirSync(f).find((n) => n.startsWith('input-')))).mode & 0o77, 0)
+  const f = join(home, '.swarm', 'tasks', id); if (!win) assert.equal(statSync(join(f, readdirSync(f).find((n) => n.startsWith('input-')))).mode & 0o77, 0)
   await list.reply({ id, prompt: 'more' }); const y = await done(id); assert.equal(y.turns.at(-1).answer, 'told: more', 'a reply does not repeat them'); kept = ''
   const z = randomUUID(); await list.start({ id: z, agent: 'Claude', cwd: work, mode: 'read', prompt: 'look' }); const w = await done(z); assert.equal(w.turns[0].answer, 'told: look'); assert.equal(w.notes, false); await wait(win ? 1000 : 100)
 })
@@ -107,7 +107,7 @@ test('the phone waits until the person is away, and leaves out what ended while 
 async function hub(t, body, more = {}) {
   const dir = temp(t), cfg = join(dir, 'machines.json'), file = fileURLToPath(new URL('../hub/server.mjs', import.meta.url)); writeFileSync(join(dir, 'c.cjs'), `const say=o=>process.stdout.write(JSON.stringify(o)+'\\n');process.stdin.on('end',()=>process.exit()).resume();${body}`)
   writeFileSync(cfg, JSON.stringify({ port: 0, alerts: false, search: false, quietMinutes: 0.002, machines: [{ id: 'm', name: 'M', type: 'command', command: [process.execPath, join(dir, 'c.cjs')] }], ...more }))
-  const child = spawn(process.execPath, [file], { env: { ...process.env, HOME: dir, USERPROFILE: dir, AGENT_HUB_CONFIG: cfg, AGENT_HUB_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'] }); t.after(async () => { const gone = new Promise((r) => child.on('exit', r)); child.kill(win ? 'SIGKILL' : 'SIGTERM'); await gone; await wait(win ? 1000 : 50) })
+  const child = spawn(process.execPath, [file], { env: { ...process.env, HOME: dir, USERPROFILE: dir, SWARM_CONFIG: cfg, SWARM_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'] }); t.after(async () => { const gone = new Promise((r) => child.on('exit', r)); child.kill(win ? 'SIGKILL' : 'SIGTERM'); await gone; await wait(win ? 1000 : 50) })
   const url = await new Promise((r) => child.stdout.on('data', (d) => { const m = /http:\/\/localhost:(\d+)/.exec(d); if (m) r(`http://127.0.0.1:${m[1]}`) }))
   return { ask: async (b) => (await fetch(`${url}/api/do`, { method: 'POST', headers: { 'content-type': 'application/json', origin: url }, body: JSON.stringify({ do: 'phone', ...b }) })).json(), phone: async () => (await (await fetch(`${url}/api/network`)).json()).phone, cfg: () => JSON.parse(readFileSync(cfg, 'utf8')) }
 }
@@ -128,7 +128,7 @@ test('the whole way for notes: found, started, saved and given to a task in a wo
   const home = temp(t), roots = join(home, 'code'), repo = join(roots, 'cake'), tree = join(roots, 'cake-new'), fake = join(home, 'fake.cjs'), cfg = join(home, 'c.json'); mkdirSync(repo, { recursive: true })
   const g = (...x) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...x], { stdio: 'ignore' }); g('init', '-q', '-b', 'main'); writeFileSync(join(repo, 'a'), '1'); g('add', '.'); g('commit', '-q', '-m', 'x'); g('worktree', 'add', '-q', '-b', 'new', tree)
   writeFileSync(fake, "let p='';process.stdin.on('data',d=>p+=d).on('end',()=>console.log(JSON.stringify({type:'result',is_error:false,result:'told: '+p})))"); writeFileSync(cfg, JSON.stringify({ roots: [roots], allowStart: true, agents: { Claude: [process.execPath, fake] } }))
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../collector/collect.mjs', import.meta.url))], { env: { ...process.env, HOME: home, USERPROFILE: home, AGENT_HUB_COLLECTOR: cfg }, stdio: ['pipe', 'pipe', 'inherit'] }), last = {}, said = new Map(); let rest = ''
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../collector/collect.mjs', import.meta.url))], { env: { ...process.env, HOME: home, USERPROFILE: home, SWARM_COLLECTOR: cfg }, stdio: ['pipe', 'pipe', 'inherit'] }), last = {}, said = new Map(); let rest = ''
   t.after(async () => { const gone = new Promise((r) => child.on('exit', r)); child.stdin.end(); await gone; await wait(win ? 1000 : 100) })
   child.stdout.on('data', (d) => { rest += d; const all = rest.split('\n'); rest = all.pop(); for (const l of all) { const m = checked(JSON.parse(l)); if (m?.type === 'data') last[m.source] = m; if (m?.type === 'reply') said.set(m.req, m.error) } })
   const until = async (f, what) => { for (let i = 0; i < 400; i += 1) { const x = f(); if (x) return x; await wait(50) } assert.fail(`never: ${what}`) }, ask = async (o) => { const req = randomUUID(); child.stdin.write(`${JSON.stringify({ req, ...o })}\n`); await until(() => said.has(req), 'an answer'); return said.get(req) }

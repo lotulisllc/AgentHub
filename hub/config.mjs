@@ -1,24 +1,31 @@
-// What the hub and the agent-hub command both need to know: which hub this is, its settings, and how a computer is reached.
+// What the hub and the swarm command both need to know: which hub this is, its settings, and how a computer is reached.
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { WAS, dataDir } from '../collector/names.mjs'
 
 export const top = join(dirname(fileURLToPath(import.meta.url)), '..')
 export const VERSION = JSON.parse(readFileSync(join(top, 'package.json'), 'utf8')).version
 
-// Several hubs can run on one computer. The first has no name; another is chosen with AGENT_HUB_NAME (agent-hub --hub <name>).
+// Several hubs can run on one computer. The first has no name; another is chosen with SWARM_NAME (swarm --hub <name>).
 export const isName = (s) => /^[a-z0-9][a-z0-9-]{0,30}$/.test(s)
-export const hubName = () => { const n = process.env.AGENT_HUB_NAME || ''; if (n && !isName(n)) throw new Error(`"${n.replace(/[^\x20-\x7e]/g, '?').slice(0, 40)}" cannot be the name of a hub. Use small letters, digits and "-"`); return n }
-const own = () => join(homedir(), '.agent-hub'), others = () => join(own(), 'hubs')
+export const hubName = () => { const n = process.env.SWARM_NAME || ''; if (n && !isName(n)) throw new Error(`"${n.replace(/[^\x20-\x7e]/g, '?').slice(0, 40)}" cannot be the name of a hub. Use small letters, digits and "-"`); return n }
+const own = () => dataDir(homedir()), others = () => join(own(), 'hubs')
 /** Where one hub keeps what is its own: its log, its chosen window and what it found on the network. */
 export const hubDir = (name = hubName()) => name ? join(others(), name) : own()
 /** The name it has when macOS starts it at login (bin/service.mjs). */
-export const service = (name = hubName()) => `local.agent-hub${name ? `.hub.${name}` : ''}`
+const label = (of, name) => `local.${of}${name ? `.hub.${name}` : ''}`
+export const newService = (name = hubName()) => label('swarm', name), oldService = (name = hubName()) => label(WAS, name)
+export const plistOf = (l) => join(homedir(), 'Library', 'LaunchAgents', `${l}.plist`)
+/** The one that is there: under its old name until it is installed again. */
+export const service = (name = hubName()) => !existsSync(plistOf(newService(name))) && existsSync(plistOf(oldService(name))) ? oldService(name) : newService(name)
+/** Whether what answers on a port is a hub. One of before the new name is one too. */
+export const isHub = (o) => o?.app === 'swarm' || o?.app === WAS
 function pathOf(name) {
-  const given = name ? join(hubDir(name), 'machines.json') : resolve(process.env.AGENT_HUB_CONFIG || join(top, 'machines.json'))
+  const given = name ? join(hubDir(name), 'machines.json') : resolve(process.env.SWARM_CONFIG || join(top, 'machines.json'))
   return existsSync(given) ? realpathSync(given) : given // a link stays a link, and one file has one name
 }
 function read(path) {
@@ -31,10 +38,10 @@ export function settings(name = hubName()) {
   const path = pathOf(name)
   if (name && !existsSync(path)) throw new Error(`There is no hub called "${name}"`)
   const cfg = read(path)
-  return { cfg, path, name, port: Number((!name && process.env.AGENT_HUB_PORT) || cfg.port || 4780) }
+  return { cfg, path, name, port: Number((!name && process.env.SWARM_PORT) || cfg.port || 4780) }
 }
 /** Where a hub keeps what it found on the network. One started with other settings has a file of its own. */
-export const networkFile = ({ path, name }) => join(hubDir(name), !name && process.env.AGENT_HUB_CONFIG ? `network-${createHash('sha256').update(path).digest('hex').slice(0, 12)}.json` : 'network.json')
+export const networkFile = ({ path, name }) => join(hubDir(name), !name && process.env.SWARM_CONFIG ? `network-${createHash('sha256').update(path).digest('hex').slice(0, 12)}.json` : 'network.json')
 /** Where a hub keeps its queue, in the same way. */
 export const queueFile = (at) => networkFile(at).replace(/network([^\\/]*)$/, 'queue$1')
 /** The named hubs on this computer: [{ name, port }]. */
@@ -66,7 +73,7 @@ export async function makeHub(name) {
   } finally { rmSync(lock, { recursive: true, force: true }) }
 }
 /** How this hub is called in a terminal. */
-export const agentHub = () => `agent-hub${hubName() ? ` --hub ${hubName()}` : ''}`
+export const swarm = () => `swarm${hubName() ? ` --hub ${hubName()}` : ''}`
 /** Changes the settings file: `f` gets what is in it now. The new file is also the lock, so two changes cannot undo each other. */
 export function changeSettings(f) {
   const { path } = settings(), next = `${path}.new`

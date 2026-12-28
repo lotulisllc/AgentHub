@@ -1,10 +1,11 @@
 {
-  "name": "agent-hub",
-  "version": "0.11.0",
+  "name": "swarm",
+  "version": "0.12.0",
   "private": true,
   "type": "module",
   "license": "PolyForm-Noncommercial-1.0.0",
   "bin": {
+    "swarm": "bin/swarm.mjs",
     "agent-hub": "bin/agent-hub.mjs"
   },
   "scripts": {

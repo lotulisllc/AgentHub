@@ -25,9 +25,10 @@ import { talk } from './talk.mjs'
 import { findAgents, taskList } from './tasks.mjs'
 import { link, nothingAllowed, setTeam, teamNow } from './team.mjs'
 import { run, stopAll } from './util.mjs'
+import { dataDir } from './names.mjs'
 
 const home = homedir(), once = process.argv.includes('--once')
-const top = join(dirname(fileURLToPath(import.meta.url)), '..'), cfgPath = process.env.AGENT_HUB_COLLECTOR || join(top, 'collector.json')
+const top = join(dirname(fileURLToPath(import.meta.url)), '..'), cfgPath = process.env.SWARM_COLLECTOR || join(top, 'collector.json')
 let ending = false
 async function end(code = 0) { if (ending) return; ending = true; await stopAll(); process.exit(code) }
 process.stdout.on('error', () => end())
@@ -114,7 +115,7 @@ async function lookForAgents() {
 }
 async function ais() { models = await modelsHere(); if (!once) await lookForAgents(); return aisNow(home, mayStart ? agents : findAgents(home, cfg.agents), models) }
 const aiJobs = {
-  // Only a model that was found here can be added from a page. A program is added on the computer itself: agent-hub ai add.
+  // Only a model that was found here can be added from a page. A program is added on the computer itself: swarm ai add.
   addai: ({ agent, source, options }) => { if (!models.some((m) => m.server === source && m.model === options)) throw new Error('That model is not on this computer now'); if (!agents.Codex) throw new Error('Models on this computer work through Codex, which was not found here'); return addAI(home, agent, { server: source, model: options }) },
   dropai: ({ agent }) => removeAI(home, agent),
 }
@@ -131,14 +132,14 @@ const jobs = [
   ['git', 10000, 900000, async () => { const r = await git(), had = projects.map((p) => p.path).join('\n'); checkouts = r.items.flatMap((x) => x.trees.filter((t) => !t.error).map((t) => t.path)); projects = r.items.map((x) => ({ name: x.name, path: x.repo, trees: x.trees.map((t) => t.path) })); if (!once && projects.map((p) => p.path).join('\n') !== had) { tick('notes', () => allNotes(projects)); tick('team', () => teamNow(home, projects, agents)) } return r }],
   ['docs', 60000, 300000, docsNow], ['usage', 60000, 300000, usageReader(home)], ['notes', 10000, 60000, () => allNotes(projects)], ['team', 10000, 60000, () => teamNow(home, projects, agents)], ['ai', 15000, 120000, ais], ['work', 180000, 300000, work],
 ]
-/** What `agent-hub doctor` asks of each computer: { type, host, node, canStart, agents: [{ name, signedIn }], problems, notes }. */
+/** What `swarm doctor` asks of each computer: { type, host, node, canStart, agents: [{ name, signedIn }], problems, notes }. */
 async function doctor() {
   const problems = cfgError ? [cfgError] : [], found = findAgents(home, cfg.agents)
   if (!(await run('git', ['--version'], { timeout: 10000 })).ok) problems.push('git is not installed, so git work cannot be shown')
   for (const r of roots) if (!existsSync(r)) problems.push(`The folder ${r} in collector.json ("roots") does not exist`)
   if (!roots.length) problems.push('No folder to look for projects in. Set "roots" in collector.json')
   for (const [what, ...at] of [['tasks cannot be started', 'tasks', 'lock'], ['notes cannot be changed', 'notes.lock']]) {
-    const lock = join(home, '.agent-hub', ...at)
+    const lock = join(dataDir(home), ...at)
     try { if (Date.now() - statSync(lock).mtimeMs > 60000) problems.push(`A lock was left behind, so ${what}. Delete ${lock}`) } catch { /* none, as it should be */ }
   }
   // Only whether it worked is used: what these commands print names the account.
@@ -148,7 +149,7 @@ async function doctor() {
 }
 /** The same, asked over SSH on a Mac: from the desktop session, which is where tasks run and sign-ins can be seen. */
 async function doctorInDesktop() {
-  const dir = join(home, '.agent-hub'), name = `doctor-${randomUUID()}`, out = join(dir, `${name}.out`), label = `local.agent-hub.${name}`
+  const dir = dataDir(home), name = `doctor-${randomUUID()}`, out = join(dir, `${name}.out`), label = `local.swarm.${name}`
   mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(out, '', { mode: 0o600 })
   try {
     if (!await inDesktop(label, [fileURLToPath(import.meta.url), '--doctor'], { cwd: dir, plist: join(dir, `${name}.plist`), out })) return null

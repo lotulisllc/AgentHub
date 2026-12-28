@@ -19,7 +19,7 @@ if(p==='wait'){process.on('SIGTERM',()=>{});setInterval(()=>{},1000);return}
 if(p==='break'){console.error('it broke');process.exit(3)}
 say({type:'result',is_error:false,result:JSON.stringify({p,args:process.argv.slice(2),nested:process.env.CLAUDECODE||null}),permission_denials:p==='deny'?[{tool_name:'Bash'}]:[]})})`
 function setup(t, more = {}) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'agent-hub-'))), work = join(home, 'work'), fake = join(home, 'fake.cjs')
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'swarm-'))), work = join(home, 'work'), fake = join(home, 'fake.cjs')
   mkdirSync(work); writeFileSync(fake, FAKE)
   const list = taskList(home, { agents: { Claude: [process.execPath, fake] }, knows: (p) => p === work, ...more })
   const get = (id) => list.list().items.find((x) => x.id === id)
@@ -58,7 +58,7 @@ test('a task runs, answers, takes a reply in the same session, and is kept priva
   assert.equal(said.p, 'one'); assert.equal(said.nested, null); assert.equal(said.args[said.args.indexOf('--session-id') + 1], id)
   await s.list.reply({ id, prompt: 'two' }); const b = await s.until(id, (x) => x.state === 'done' && x.turns.length === 2), again = JSON.parse(b.turns[1].answer)
   assert.equal(again.p, 'two'); assert.equal(again.args[again.args.indexOf('--resume') + 1], id)
-  if (process.platform !== 'win32') { assert.equal(statSync(join(s.home, '.agent-hub/tasks', id)).mode & 0o77, 0); assert.equal(statSync(join(s.home, '.agent-hub/tasks', id, 'log.jsonl')).mode & 0o77, 0) }
+  if (process.platform !== 'win32') { assert.equal(statSync(join(s.home, '.swarm/tasks', id)).mode & 0o77, 0); assert.equal(statSync(join(s.home, '.swarm/tasks', id, 'log.jsonl')).mode & 0o77, 0) }
 })
 test('a refused action needs the person, and a broken agent is a failure', async (t) => {
   const s = setup(t), a = await s.start('deny'), b = await s.start('break')
@@ -69,12 +69,12 @@ test('a task that ignores the first signal is stopped, and one whose runner is g
   const s = setup(t), id = await s.start('wait'); await s.until(id, (x) => x.last === 'heard wait')
   await assert.rejects(s.list.reply({ id, prompt: 'x' }), /still working/)
   await s.list.stop({ id }); assert.equal((await s.until(id, (x) => x.state !== 'working')).state, 'stopped')
-  const p = join(s.home, '.agent-hub/tasks', id), run = JSON.parse(readFileSync(join(p, 'run.json'), 'utf8'))
+  const p = join(s.home, '.swarm/tasks', id), run = JSON.parse(readFileSync(join(p, 'run.json'), 'utf8'))
   writeFileSync(join(p, 'run.json'), JSON.stringify({ ...run, state: 'working' })); utimesSync(join(p, 'beat'), 1, 1)
   assert.equal(s.list.list().items[0].state, 'stalled')
 })
 test('an agent whose runner died is ended before a reply starts another', { skip: process.platform === 'win32' }, async (t) => {
-  const s = setup(t), id = await s.start('wait'), p = join(s.home, '.agent-hub/tasks', id); await s.until(id, (x) => x.last === 'heard wait')
+  const s = setup(t), id = await s.start('wait'), p = join(s.home, '.swarm/tasks', id); await s.until(id, (x) => x.last === 'heard wait')
   for (let i = 0; i < 100 && !existsSync(join(p, 'who.json')); i += 1) await wait(50)
   const who = JSON.parse(readFileSync(join(p, 'who.json'), 'utf8')), alive = (n) => { try { process.kill(n, 0); return true } catch { return false } }
   process.kill(who.runner.pid, 'SIGKILL'); await wait(200); utimesSync(join(p, 'beat'), 1, 1)
@@ -83,7 +83,7 @@ test('an agent whose runner died is ended before a reply starts another', { skip
   await s.until(id, (x) => x.state === 'done')
 })
 test('an agent gets no instructions before it is written down, and an overtaken runner changes nothing', { skip: process.platform === 'win32' }, async (t) => {
-  const s = setup(t), id = await s.start('one'), p = join(s.home, '.agent-hub/tasks', id), a = await s.until(id, (x) => x.state === 'done')
+  const s = setup(t), id = await s.start('one'), p = join(s.home, '.swarm/tasks', id), a = await s.until(id, (x) => x.state === 'done')
   assert.equal(a.last.startsWith('{'), true); assert.ok(JSON.parse(readFileSync(join(p, 'who.json'), 'utf8')).agent.start)
   const before = readFileSync(join(p, 'run.json'), 'utf8'), old = spawn(process.execPath, [fileURLToPath(new URL('../collector/runner.mjs', import.meta.url)), p, 'an older turn'], { stdio: 'ignore' })
   assert.equal(await new Promise((r) => old.on('exit', r)), 0); assert.equal(readFileSync(join(p, 'run.json'), 'utf8'), before)
@@ -94,7 +94,7 @@ test('two tasks that change files do not start in one folder unless told to', as
   await s.start('one'); await s.start('one', { mode: 'edit', anyway: 'yes' })
 })
 test('a turn that is sent twice runs once', async (t) => {
-  const s = setup(t), id = await s.start('wait'), p = join(s.home, '.agent-hub/tasks', id); await s.until(id, (x) => x.last === 'heard wait')
+  const s = setup(t), id = await s.start('wait'), p = join(s.home, '.swarm/tasks', id); await s.until(id, (x) => x.last === 'heard wait')
   const { turn } = JSON.parse(readFileSync(join(p, 'run.json'), 'utf8')), who = readFileSync(join(p, 'who.json'), 'utf8')
   const again = spawn(process.execPath, [fileURLToPath(new URL('../collector/runner.mjs', import.meta.url)), p, turn], { stdio: 'ignore' })
   assert.equal(await new Promise((r) => again.on('exit', r)), 0); assert.equal(readFileSync(join(p, 'who.json'), 'utf8'), who); assert.equal(s.list.list().items[0].state, 'working')
@@ -119,7 +119,7 @@ test('the whole way: only the hub\'s own page can start a task, and only where i
   for (const allowStart of [false, true]) {
     const cfg = join(s.home, 'c.json'), hubCfg = join(s.home, 'm.json')
     writeFileSync(cfg, JSON.stringify({ roots: [], allowStart, agents: { Claude: [process.execPath, join(s.home, 'fake.cjs')], Codex: ['none'] } })); writeFileSync(hubCfg, JSON.stringify({ search: false, machines: [{ id: 'm', name: 'M', type: 'local' }] }))
-    const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url))], { env: { ...process.env, HOME: s.home, USERPROFILE: s.home, AGENT_HUB_CONFIG: hubCfg, AGENT_HUB_COLLECTOR: cfg, AGENT_HUB_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'] })
+    const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url))], { env: { ...process.env, HOME: s.home, USERPROFILE: s.home, SWARM_CONFIG: hubCfg, SWARM_COLLECTOR: cfg, SWARM_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'] })
     const gone = new Promise((r) => hub.on('exit', r)); t.after(() => hub.kill('SIGKILL'))
     const port = await new Promise((r) => hub.stdout.on('data', (d) => { const m = /localhost:(\d+)/.exec(d); if (m) r(Number(m[1])) })), host = `localhost:${port}`
     const state = async () => (await (await fetch(`http://127.0.0.1:${port}/api/state`)).json())[0]
@@ -128,7 +128,7 @@ test('the whole way: only the hub\'s own page can start a task, and only where i
     const post = (headers, b = JSON.stringify(body)) => new Promise((r, no) => { const q = request({ port, host: '127.0.0.1', path: '/api/do', method: 'POST', headers: { host, 'content-type': 'application/json', origin: `http://${host}`, ...headers } }, (x) => { let o = ''; x.on('data', (d) => { o += d }).on('end', () => r([x.statusCode, JSON.parse(o || '{}')])) }); q.on('error', no); q.end(b) })
     if (!allowStart) { const [code, r] = await post({}); assert.equal(code, 409); assert.match(r.error, /off on this computer/) } else {
       assert.equal((await post({ origin: 'http://evil.example' }))[0], 403); assert.equal((await post({ origin: 'null' }))[0], 403); assert.equal((await post({ 'content-type': 'text/plain' }))[0], 415); assert.equal((await post({}, 'x'))[0], 400); assert.equal((await post({}, '{"machine":"m","do":{"toString":null}}'))[0], 400); assert.equal((await post({}, 'null'))[0], 400)
-      assert.equal(existsSync(join(s.home, '.agent-hub')), false)
+      assert.equal(existsSync(join(s.home, '.swarm')), false)
       assert.deepEqual(await post({}), [200, { error: null }]); assert.equal((await post({}))[0], 409, 'the same task twice')
       let m; for (let i = 0; i < 200; i += 1) { m = await state(); if (m.sources.tasks?.data.items[0]?.state === 'done') break; await wait(50) }
       assert.equal(cards([m]).find((c) => c.task)?.col, 'done'); assert.deepEqual(places(m)[0].folders.map((f) => f.path), [s.work])

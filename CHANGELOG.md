@@ -1,16 +1,20 @@
 # What's new
 
-The newest version is on top. To get it, see [Update and remove](README.md#update-and-remove). Update your other computers too: a computer with an older version still shows its sessions, but the newer features do not work for it.
+The newest version is on top. Up to 0.11 it was called Agent Hub. To get it, see [Update and remove](README.md#update-and-remove). Update your other computers too: a computer with an older version still shows its sessions, but the newer features do not work for it.
+
+## 0.12.0 (27 December 2026)
+
+- **Agent Hub is now called Swarm.** The command is `swarm`. Your tasks, queue and settings are kept, and the old command still works. [How to move over](README.md#from-agent-hub-to-swarm)
 
 ## 0.11.0 (27 December 2026)
 
 - **Queue.** Put in your work, and each task starts by itself when there is room, or after another one is done. Tasks that change files wait for each other, a used-up plan is waited out, and after a failure the rest is held until you say so. [More](README.md#queue)
 - **Whichever computer has room first.** A project that several computers have can go to the one that is least busy.
-- New in the terminal: `agent-hub run … --later`, `--after`, and `agent-hub queue`.
+- New in the terminal: `swarm run … --later`, `--after`, and `swarm queue`.
 
 ## 0.10.0 (27 December 2026)
 
-- **Any AI.** Gemini, Grok and Meta (Muse Code) are now standard. Models in Ollama or LM Studio on your own computer are found, and added with one click. Any other AI that has a command is added with `agent-hub ai add`. [More](README.md#any-ai)
+- **Any AI.** Gemini, Grok and Meta (Muse Code) are now standard. Models in Ollama or LM Studio on your own computer are found, and added with one click. Any other AI that has a command is added with `swarm ai add`. [More](README.md#any-ai)
 - **Quiet or stuck.** The hub now sees what an agent has running: tests, a build or another command, and whether it gets anywhere. Long tests stay under Working. A command that does nothing for 10 minutes becomes a "no progress" card. macOS and Linux. [More](README.md#stuck-agents-and-collisions)
 - AIs that are open in a terminal show on the board, also those that keep no record the hub can read.
 
@@ -30,7 +34,7 @@ The newest version is on top. To get it, see [Update and remove](README.md#updat
 - **Usage.** How much of each agent's plan is used, when it starts again, and the tokens of the last day. A card appears when 90% is used. [More](README.md#usage)
 - **Review.** One or more agents look at the changes in a project and say "ready" or "changes needed". One click has the findings fixed. [More](README.md#reviews)
 - **Hand over.** Another agent goes on with work that stopped, and is told what was asked, answered and changed. [More](README.md#handing-over)
-- New in the terminal: `agent-hub review` and `agent-hub usage`.
+- New in the terminal: `swarm review` and `swarm usage`.
 
 ## 0.6.0 (27 December 2026)
 
@@ -46,4 +50,4 @@ The first public version:
 - Start, answer and stop tasks from the board, if you allow it
 - Signs of agents that may be stuck or in each other's way, with a notification on the hub's computer
 - Four ways to see it: its own window, VS Code, Cursor or a browser
-- The `agent-hub` command
+- The `swarm` command

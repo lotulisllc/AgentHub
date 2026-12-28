@@ -4,6 +4,6 @@
   "machines": [
     { "id": "air", "name": "MacBook Air", "type": "local" },
     { "id": "imac", "name": "iMac", "type": "ssh", "host": "my-imac",
-      "command": "/usr/local/bin/node agent-hub/collector/collect.mjs" }
+      "command": "/usr/local/bin/node swarm/collector/collect.mjs" }
   ]
 }

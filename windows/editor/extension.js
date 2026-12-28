@@ -1,4 +1,4 @@
-// Agent Hub inside VS Code and Cursor: the hub's own page in an editor tab. The page cannot reach the hub from here by
+// Swarm inside VS Code and Cursor: the hub's own page in an editor tab. The page cannot reach the hub from here by
 // itself, so this passes its messages on. hub.json, written when this is packed (windows/editor.mjs), says where the hub is.
 const vscode = require('vscode'), http = require('node:http'), fs = require('node:fs'), path = require('node:path')
 const { execFile } = require('node:child_process'), { randomBytes } = require('node:crypto')
@@ -13,10 +13,10 @@ function start(h) {
   const { top, node, config, port } = place()
   const command = [node, '/usr/local/bin/node', '/opt/homebrew/bin/node'].find((p) => fs.existsSync(p)) || 'node'
   const env = { ...process.env }
-  for (const k of Object.keys(env)) if (/^(ELECTRON_|VSCODE_|AGENT_HUB_(NAME|CONFIG|PORT)$)/.test(k)) delete env[k] // which hub is meant is said here
-  if (!h.name && config) env.AGENT_HUB_CONFIG = config
-  if (!h.name && port) env.AGENT_HUB_PORT = port
-  h.starting ||= new Promise((ok, no) => execFile(command, [path.join(top, 'bin', 'agent-hub.mjs'), ...(h.name ? ['--hub', h.name] : []), '--no-open'], { env, timeout: 30000, windowsHide: true }, (e, out, err) => {
+  for (const k of Object.keys(env)) if (/^(ELECTRON_|VSCODE_|(SWARM|AGENT_HUB)_(NAME|CONFIG|PORT)$)/.test(k)) delete env[k] // which hub is meant is said here
+  if (!h.name && config) env.SWARM_CONFIG = config
+  if (!h.name && port) env.SWARM_PORT = port
+  h.starting ||= new Promise((ok, no) => execFile(command, [path.join(top, 'bin', 'swarm.mjs'), ...(h.name ? ['--hub', h.name] : []), '--no-open'], { env, timeout: 30000, windowsHide: true }, (e, out, err) => {
     const m = /http:\/\/localhost:(\d+)/.exec(out)
     if (m) ok(`http://127.0.0.1:${m[1]}`); else no(new Error(String(err || e?.message || 'no answer').trim().slice(0, 400)))
   })).finally(() => { h.starting = null })
@@ -56,7 +56,7 @@ function html(webview, name) {
   return fs.readFileSync(path.join(hub, 'index.html'), 'utf8')
     .replace('<meta charset="utf-8">', `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${escape(csp)}">`)
     .replace(/<link rel="stylesheet"[^>]*>/, `<link rel="stylesheet" href="${at('style.css')}"><link rel="stylesheet" href="${at('editor.css')}">`)
-    .replace(/<script type="module"[^>]*><\/script>/, `<script nonce="${nonce}">{ const editor = acquireVsCodeApi(); editor.setState({ ...editor.getState(), hub: '${name}' }); globalThis.agentHubEditor = editor }</script><script type="module" nonce="${nonce}" src="${at('app.mjs')}"></script>`)
+    .replace(/<script type="module"[^>]*><\/script>/, `<script nonce="${nonce}">{ const editor = acquireVsCodeApi(); editor.setState({ ...editor.getState(), hub: '${name}' }); globalThis.swarmEditor = editor }</script><script type="module" nonce="${nonce}" src="${at('app.mjs')}"></script>`)
 }
 function message(to, text) { to.webview.html = `<body><p>${escape(text)}</p></body>` }
 async function show(h, to) {
@@ -69,24 +69,24 @@ async function show(h, to) {
     let body; try { body = await ask(h.url, m.type, m.body) } catch { body = null }
     if (h.panel === to) to.webview.postMessage({ type: 'answer', id: m.id, body })
   })
-  message(to, 'Starting Agent Hub')
-  try { h.url = await start(h); if (h.panel === to) to.webview.html = html(to.webview, h.name) } catch (e) { if (h.panel === to) message(to, `Agent Hub could not be started: ${e.message}`) }
+  message(to, 'Starting Swarm')
+  try { h.url = await start(h); if (h.panel === to) to.webview.html = html(to.webview, h.name) } catch (e) { if (h.panel === to) message(to, `Swarm could not be started: ${e.message}`) }
 }
 async function open(name = '') {
   const h = hubOf(name)
   if (h.panel) { h.panel.reveal(); return }
   try {
-    const p = vscode.window.createWebviewPanel('agentHub', name ? `Agent Hub: ${name}` : 'Agent Hub', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true })
+    const p = vscode.window.createWebviewPanel('swarm', name ? `Swarm: ${name}` : 'Swarm', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true })
     p.iconPath = vscode.Uri.file(path.join(__dirname, 'icon.png')); await show(h, p)
-  } catch (e) { vscode.window.showErrorMessage(`Agent Hub: ${e.message}`) }
+  } catch (e) { vscode.window.showErrorMessage(`Swarm: ${e.message}`) }
 }
 const stop = () => { for (const h of hubs.values()) h.stream?.destroy() }
 exports.activate = (context) => {
-  const item = vscode.window.createStatusBarItem('agentHub', vscode.StatusBarAlignment.Left, 0)
-  Object.assign(item, { name: 'Agent Hub', text: '$(project) Agent Hub', tooltip: 'See and run your agents', command: 'agentHub.open' }); item.show()
-  context.subscriptions.push(item, vscode.commands.registerCommand('agentHub.open', () => open()),
-    vscode.window.registerUriHandler({ handleUri: (uri) => { const name = /^\/open\/(.+)$/.exec(uri?.path || '')?.[1]; return open(isName(name) ? name : '') } }), // agent-hub vscode, agent-hub --hub work cursor
-    vscode.window.registerWebviewPanelSerializer('agentHub', { deserializeWebviewPanel: async (p, state) => { const h = hubOf(isName(state?.hub) ? state.hub : ''); if (h.panel) { p.dispose(); return } await show(h, p) } }),
+  const item = vscode.window.createStatusBarItem('swarm', vscode.StatusBarAlignment.Left, 0)
+  Object.assign(item, { name: 'Swarm', text: '$(project) Swarm', tooltip: 'See and run your agents', command: 'swarm.open' }); item.show()
+  context.subscriptions.push(item, vscode.commands.registerCommand('swarm.open', () => open()),
+    vscode.window.registerUriHandler({ handleUri: (uri) => { const name = /^\/open\/(.+)$/.exec(uri?.path || '')?.[1]; return open(isName(name) ? name : '') } }), // swarm vscode, swarm --hub work cursor
+    vscode.window.registerWebviewPanelSerializer('swarm', { deserializeWebviewPanel: async (p, state) => { const h = hubOf(isName(state?.hub) ? state.hub : ''); if (h.panel) { p.dispose(); return } await show(h, p) } }),
     { dispose: stop })
 }
 exports.deactivate = stop

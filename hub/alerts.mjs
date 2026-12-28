@@ -32,8 +32,8 @@ export function newsWatcher(of = (c) => c.alert, open = false) {
 }
 /** Title and text for some news. Only the title of the work and its state: what an agent said stays on the page. */
 export function wording(news) {
-  if (news.length > 3) return [['Agent Hub', `${news.length} agents need a look: ${news.slice(0, 3).map((c) => c.title).join(', ')} and more`]]
-  return news.map((c) => [`Agent Hub: ${c.state}`, `${c.title}${c.machine ? ` on ${c.machine}` : ''}`])
+  if (news.length > 3) return [['Swarm', `${news.length} agents need a look: ${news.slice(0, 3).map((c) => c.title).join(', ')} and more`]]
+  return news.map((c) => [`Swarm: ${c.state}`, `${c.title}${c.machine ? ` on ${c.machine}` : ''}`])
 }
 const DESKTOP = {
   darwin: (title, text) => ['osascript', ['-e', 'on run a', '-e', 'display notification (item 2 of a) with title (item 1 of a)', '-e', 'end run', title, text]],

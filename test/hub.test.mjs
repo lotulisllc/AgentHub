@@ -15,10 +15,10 @@ const DATA = { type: 'data', source: 'claude', data: { items: [{ agent: 'Claude'
 const win = process.platform === 'win32' // it gives an old process number to a new program at once, so nothing is stopped by number there
 /** A hub over one made-up collector: `body` is its script, with say(object). */
 async function start(t, body, more = {}, files = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'agent-hub-')), cfg = join(dir, 'machines.json'), pids = join(dir, 'pids')
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-')), cfg = join(dir, 'machines.json'), pids = join(dir, 'pids')
   const script = `const fs=require('fs');fs.appendFileSync(${JSON.stringify(pids)},process.pid+'\\n');const say=o=>process.stdout.write(JSON.stringify(o)+'\\n');const HELLO=${JSON.stringify(HELLO)},DATA=${JSON.stringify(DATA)};const RUN=fs.readFileSync(${JSON.stringify(pids)},'utf8').trim().split('\\n').length;setInterval(()=>{},1000);${win ? "process.stdin.on('end',()=>process.exit()).on('error',()=>process.exit()).resume();" : ''}${body}`
   writeFileSync(cfg, JSON.stringify({ port: 0, alerts: false, search: false, machines: [{ id: 'm', name: 'M', type: 'command', command: [process.execPath, '-e', script] }], ...more })); for (const [n, text] of Object.entries(files)) writeFileSync(join(dir, n), text, { mode: 0o755 })
-  const child = spawn(process.execPath, [hub], { env: { ...process.env, HOME: dir, USERPROFILE: dir, PATH: `${dir}${delimiter}${process.env.PATH}`, AGENT_HUB_CONFIG: cfg, AGENT_HUB_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'] })
+  const child = spawn(process.execPath, [hub], { env: { ...process.env, HOME: dir, USERPROFILE: dir, PATH: `${dir}${delimiter}${process.env.PATH}`, SWARM_CONFIG: cfg, SWARM_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'] })
   t.after(async () => { if (child.exitCode === null) { child.kill('SIGKILL'); await wait(100) } if (!win) for (const p of all()) try { process.kill(p, 'SIGKILL') } catch { /* gone */ } rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) })
   const all = () => existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n').map(Number) : []
   const url = await new Promise((r, no) => child.on('exit', () => no(new Error('the hub ended'))).stdout.on('data', (d) => { const m = /http:\/\/localhost:\d+/.exec(d); if (m) r(m[0].replace('localhost', '127.0.0.1')) }))
@@ -92,7 +92,7 @@ test('the sample plug-in passes the check', async () => {
   assert.equal(checked({ type: 'data', source: 'work', data: JSON.parse(r.out) }).error, undefined)
 })
 test('the page finds a computer, connects it, switches it off and on, and removes it', { skip: process.platform === 'win32' }, async (t) => {
-  // A made-up ssh: "locked" refuses the key; any other host has Node and an Agent Hub whose collector says hello.
+  // A made-up ssh: "locked" refuses the key; any other host has Node and an Swarm whose collector says hello.
   const reply = "const say=o=>process.stdout.write(JSON.stringify(o)+'\\n');if(process.argv.includes('--doctor')){say({type:'doctor',host:'h',node:'22.0.0',canStart:false,agents:[],problems:[]});process.exit()}say({type:'hello',host:'h',agents:[],limits:{claude:60000}});setInterval(()=>say({type:'beat'}),100);process.stdin.on('end',()=>process.exit()).resume()"
   const h = await start(t, "say(HELLO);setInterval(()=>say({type:'beat'}),100)", { search: true, networkCommand: [process.execPath, '-e', 'console.log(JSON.stringify([{address:"10.0.0.7",name:"Mac",services:["Remote login (SSH)"],from:["Scan"]},{address:"10.0.0.9",host:"locked",services:["File sharing"],from:["Scan"]}].slice(0,process.argv[1]==="scan"?2:1)))'] },
     { 'collect.cjs': reply, ssh: `#!/bin/sh\n[ "$1" = -G ] && exit 1\nwhile [ "$1" != "--" ]; do shift; done\n[ "$2" = locked ] && { echo "locked: Permission denied (publickey)." >&2; exit 255; }\ncase "$3" in *REACHED*) echo NODE=${process.execPath}; echo HUB=/nowhere; echo REACHED;; *) case "$3" in *--doctor) a=--doctor;; esac; exec ${process.execPath} "$(dirname "$0")/collect.cjs" $a;; esac\n` })

@@ -1,4 +1,4 @@
-// Tasks started from the hub. Each has a folder, <home>/.agent-hub/tasks/<id>, that only this user can read:
+// Tasks started from the hub. Each has a folder, <home>/.swarm/tasks/<id>, that only this user can read:
 // task.json what was asked for, run.json how it stands, log.jsonl the agent's whole output. A review and a handover are
 // tasks too. What an agent is told beyond the person's own words is long, so it has a file of its own, input-<turn>.txt.
 import { spawn, spawnSync } from 'node:child_process'
@@ -13,6 +13,7 @@ import { changesOf, standOf } from './changes.mjs'
 import { inDesktop, overSsh } from './desktop.mjs'
 import { asksPerson, cardText } from './turns.mjs'
 import { alone as locked, outOfUsage, parse, processStarts, short } from './util.mjs'
+import { dataDir } from './names.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, DAY = 86400000, TURNS = 20, SILENT = 60000, win = process.platform === 'win32'
 const folder = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p
@@ -36,7 +37,7 @@ export function findAgents(home, own = {}) {
 }
 const PER_HOUR = 12 // pieces of work that chats may hand out on one computer, so that agents cannot keep each other going without end
 export function taskList(home, { agents = {}, knows = () => false, checkout = (p) => p, limit = 3, chat = () => null, notes = async () => '' } = {}) {
-  const root = join(home, '.agent-hub', 'tasks'), cache = new Map()
+  const root = join(dataDir(home), 'tasks'), cache = new Map()
   const save = (p, o) => { writeFileSync(`${p}.new`, JSON.stringify(o), { mode: 0o600 }); renameSync(`${p}.new`, p) }
   const text = (v) => { if (typeof v !== 'string' || !v.trim()) throw new Error('Write what should be done first'); if (v.length > 50000) throw new Error('That text is too long'); return v }
   /** Runs `f` while no other hub's collector and no chat on this computer changes tasks. */
@@ -61,8 +62,8 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     for (const n of ['who.json', 'taken']) rmSync(join(dir, n), { force: true })
     writeFileSync(join(dir, 'beat'), String(Date.now()), { mode: 0o600 })
     const args = [join(dirname(fileURLToPath(import.meta.url)), 'runner.mjs'), dir, turn]
-    if (overSsh() && await inDesktop(`local.agent-hub.task.${turn}`, args, { cwd: dir, plist: join(dir, 'job.plist') })) return
-    const env = { ...process.env }; delete env.AGENT_HUB_CHILD
+    if (overSsh() && await inDesktop(`local.swarm.task.${turn}`, args, { cwd: dir, plist: join(dir, 'job.plist') })) return
+    const env = { ...process.env }; delete env.SWARM_CHILD
     spawn(process.execPath, args, { cwd: dir, env, detached: true, windowsHide: true, stdio: 'ignore' }).on('error', () => {}).unref()
   }
   /** When a task's agent last said anything at all. */
@@ -251,10 +252,10 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
      */
     ask: ({ id, again, agent, cwd, mode, prompt, input, by, allowed }) => alone(async () => {
       if (!by.id) throw new Error(`${by.agent} does not say which chat this comes from, so it cannot hand out work`)
-      if (existsSync(join(root, by.id)) || kept().some((t) => t.session === by.id)) throw new Error('This work was itself started from Agent Hub, so it cannot hand out more. Do it yourself, or say in your answer what is left')
+      if (existsSync(join(root, by.id)) || kept().some((t) => t.session === by.id)) throw new Error('This work was itself started from Swarm, so it cannot hand out more. Do it yourself, or say in your answer what is left')
       if (by.source === 'codex' && kept().some((t) => t.agent === 'Codex' && t.state === 'working' && !t.session)) throw new Error('A Codex task has only just begun here and has not said yet which chat it is. Try again in a few seconds')
       const may = allowed(); if (!may) throw new Error('Teamwork is off in this project')
-      if (mode === 'edit' && may !== 'edit') throw new Error('Work that is handed out in this project may only read. The person can allow more on the Agent Hub page under Teamwork')
+      if (mode === 'edit' && may !== 'edit') throw new Error('Work that is handed out in this project may only read. The person can allow more on the Swarm page under Teamwork')
       const note = counted()
       if (again) { const t = known(id); if (t.from?.kind !== 'asked' || t.from.id !== by.id) throw new Error('This chat did not hand out that work'); await goOn({ id, prompt, input }) } else await begin({ id, agent, cwd, mode, prompt, input, from: { kind: 'asked', source: by.source, id: by.id, agent: by.agent, title: '', group: null } })
       note(); return id

@@ -51,7 +51,7 @@ test('Claude records: repeated steps, a used-up plan, plan mode, and helpers at 
   assert.equal(activityOf(J([limit])).failed, 'out of usage'); assert.equal(activityOf(J([limit, { type: 'user', message: { content: 'again' } }])).failed, null)
   assert.equal(activityOf(J([{ ...limit, error: 'server_error', message: { content: [{ type: 'text', text: 'API Error: 500' }] } }])).failed, 'failed')
   assert.equal(activityOf(J([{ type: 'user', permissionMode: 'plan', message: { content: 'x' } }])).reads, true)
-  const home = mkdtempSync(join(tmpdir(), 'agent-hub-')), p = join(home, '.claude/projects/-w'); t.after(() => rmSync(home, { recursive: true, force: true }))
+  const home = mkdtempSync(join(tmpdir(), 'swarm-')), p = join(home, '.claude/projects/-w'); t.after(() => rmSync(home, { recursive: true, force: true }))
   mkdirSync(join(p, 's/subagents'), { recursive: true }); mkdirSync(join(home, '.claude/sessions'))
   writeFileSync(join(home, `.claude/sessions/${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 's', cwd: '/w', status: 'busy', startedAt: now + 9e6 }))
   writeFileSync(join(p, 's.jsonl'), ''); const old = new Date(now - 40 * MIN); utimesSync(join(p, 's.jsonl'), old, old)

@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { VERSION, top } from '../hub/config.mjs'
+import { WAS, dataDir } from '../collector/names.mjs'
 import { run } from '../collector/util.mjs'
 
 export const EDITORS = {
@@ -13,7 +14,7 @@ export const EDITORS = {
 const win = process.platform === 'win32'
 /** The editor's own command, or null when it is not on this computer. */
 export function findEditor(id) {
-  const e = EDITORS[id], own = process.env[`AGENT_HUB_${id.toUpperCase()}`]
+  const e = EDITORS[id], own = process.env[`SWARM_${id.toUpperCase()}`]
   if (own !== undefined) return own && existsSync(own) ? own : null // set by the person, or by a test
   const inApp = ['/Applications', join(homedir(), 'Applications')].map((d) => join(d, `${e.app}.app`, 'Contents', 'Resources', 'app', 'bin', e.command))
   const path = (process.env.PATH || process.env.Path || '').split(delimiter).filter(Boolean).map((d) => join(d, e.command + (win ? '.cmd' : '')))
@@ -38,11 +39,11 @@ export function zip(files) {
   end.writeUInt16LE(files.length, 4); end.writeUInt16LE(files.length, 6); end.writeUInt32LE(list.length, 8); end.writeUInt32LE(at, 12)
   return Buffer.concat([...body, list, Buffer.from('PK\x05\x06'), end])
 }
-export function pack(config = process.env.AGENT_HUB_CONFIG ? resolve(process.env.AGENT_HUB_CONFIG) : null) {
+export function pack(config = process.env.SWARM_CONFIG ? resolve(process.env.SWARM_CONFIG) : null) {
   const dir = join(top, 'windows', 'editor'), about = { ...JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')), version: VERSION }
   return zip([
     ['extension/package.json', JSON.stringify(about, null, 2)], ['extension/extension.js', readFileSync(join(dir, 'extension.js'))], ['extension/icon.png', readFileSync(join(top, 'windows', 'icon.png'))],
-    ['extension/hub.json', JSON.stringify({ top, node: process.execPath, config, port: process.env.AGENT_HUB_PORT || null })],
+    ['extension/hub.json', JSON.stringify({ top, node: process.execPath, config, port: process.env.SWARM_PORT || null })],
     ['[Content_Types].xml', '<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="application/json"/><Default Extension="js" ContentType="application/javascript"/><Default Extension="png" ContentType="image/png"/><Default Extension="vsixmanifest" ContentType="text/xml"/></Types>'],
     ['extension.vsixmanifest', `<?xml version="1.0" encoding="utf-8"?><PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011"><Metadata><Identity Language="en-US" Id="${about.name}" Version="${VERSION}" Publisher="${about.publisher}"/><DisplayName>${about.displayName}</DisplayName><Description xml:space="preserve">${about.description}</Description><Properties><Property Id="Microsoft.VisualStudio.Code.Engine" Value="${about.engines.vscode}"/><Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="ui"/></Properties></Metadata><Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation><Dependencies/><Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/></Assets></PackageManifest>`],
   ])
@@ -52,17 +53,20 @@ export const shellLine = (command, args) => ['/d', '/s', '/c', `"${[command, ...
 const call = (command, args, o) => win ? run('cmd.exe', shellLine(command, args), { ...o, windowsVerbatimArguments: true }) : run(command, args, o)
 /** Installs the extension when it is not there, or not as it is now. Gives { fresh } or { error }. */
 export async function installIn(id) {
-  const command = findEditor(id), mark = join(homedir(), '.agent-hub', `${id}.json`), file = join(tmpdir(), `agent-hub-${randomUUID()}.vsix`)
+  const command = findEditor(id), mark = join(dataDir(homedir()), `${id}.json`), file = join(tmpdir(), `swarm-${randomUUID()}.vsix`)
   if (!command) return { error: `${EDITORS[id].name} was not found on this computer` }
   const content = pack(), now = JSON.stringify({ command, crc: crc(content) })
   const has = await call(command, ['--list-extensions'], { timeout: 60000 })
-  try { if (has.ok && /^agent-hub\.agent-hub\s*$/m.test(has.out) && readFileSync(mark, 'utf8') === now) return { fresh: false } } catch { /* first time */ }
+  const old = `${WAS}.${WAS}` // under its old name it would be there twice
+  if (!has.ok) return { error: `${EDITORS[id].name} did not say which extensions it has: ${has.err}` }
+  if (has.out.split(/\s+/).includes(old)) { const r = await call(command, ['--uninstall-extension', old], { timeout: 60000 }); if (!r.ok) return { error: `${EDITORS[id].name} did not take out the extension under its old name, Agent Hub: ${r.err}. Uninstall it on the Extensions page, then try again` } }
+  try { if (/^swarm-for-agents\.swarm-for-agents\s*$/m.test(has.out) && readFileSync(mark, 'utf8') === now) return { fresh: false } } catch { /* first time */ }
   try {
     writeFileSync(file, content, { mode: 0o600 })
     const r = await call(command, ['--install-extension', file, '--force'], { timeout: 120000 })
     if (!r.ok) return { error: `${EDITORS[id].name} did not take the extension: ${r.err}` }
-    mkdirSync(join(homedir(), '.agent-hub'), { recursive: true, mode: 0o700 }); writeFileSync(mark, now, { mode: 0o600 })
+    mkdirSync(dataDir(homedir()), { recursive: true, mode: 0o700 }); writeFileSync(mark, now, { mode: 0o600 })
     return { fresh: true }
   } finally { rmSync(file, { force: true }) }
 }
-export const openIn = (id, hub = '') => call(findEditor(id), ['--open-url', `${EDITORS[id].scheme}://agent-hub.agent-hub/open${hub ? `/${hub}` : ''}`], { timeout: 30000 })
+export const openIn = (id, hub = '') => call(findEditor(id), ['--open-url', `${EDITORS[id].scheme}://swarm-for-agents.swarm-for-agents/open${hub ? `/${hub}` : ''}`], { timeout: 30000 })

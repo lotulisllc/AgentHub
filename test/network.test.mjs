@@ -9,7 +9,7 @@ import { cards, health, stations } from '../hub/cards.mjs'
 import { checked } from '../hub/check.mjs'
 import { answers, finder, gather, heard, kind, neighbours, question, ranges, sshSettings } from '../hub/network.mjs'
 
-const temp = (t) => { const d = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-hub-net-'))); t.after(() => rmSync(d, { recursive: true, force: true, maxRetries: 5 })); return d }
+const temp = (t) => { const d = realpathSync.native(mkdtempSync(join(tmpdir(), 'swarm-net-'))); t.after(() => rmSync(d, { recursive: true, force: true, maxRetries: 5 })); return d }
 
 test('only real private networks are scanned, and only part of a very large one', () => {
   const a = (address, bits, internal = false) => [{ address, cidr: `${address}/${bits}`, internal }]
@@ -51,9 +51,9 @@ test('health is read here, passes the check, and says what is wrong', async () =
   assert.ok(d.system && d.cores > 0 && d.memory.total > 0 && d.disk.free > 0 && d.cpu >= 0 && d.cpu <= 100)
   assert.match(checked({ type: 'data', source: 'health', data: { ...d, disk: { total: 'x' } } }).error, /expected form/)
   const GB = 2 ** 30, on = (more, reads = ['health']) => ({ id: 'a', name: 'A', type: 'local', online: true, reads, agents: [], sources: { health: { data: { system: 'S', hub: '1.0.0', node: '22', up: 1, cores: 8, cpu: 5, memory: { total: 8 * GB, used: 4 * GB }, disk: { total: 500 * GB, free: 200 * GB }, battery: null, ...more }, fresh: true, checked: 1 } } })
-  assert.deepEqual(health(on({}), '1.0.0').wrong, []); assert.match(health(on({}), '2.0.0').wrong[0], /has Agent Hub 1.0.0, this hub is 2.0.0/)
+  assert.deepEqual(health(on({}), '1.0.0').wrong, []); assert.match(health(on({}), '2.0.0').wrong[0], /has Swarm 1.0.0, this hub is 2.0.0/)
   const full = on({ disk: { total: 500 * GB, free: 2 * GB } }); assert.match(health(full, '1.0.0').wrong[0], /nearly full: 2 GB free/); assert.ok(cards([full]).some((c) => c.state === 'disk full'))
-  assert.match(health({ ...on({}, ['tasks']), sources: {} }).wrong[0], /older Agent Hub/)
+  assert.match(health({ ...on({}, ['tasks']), sources: {} }).wrong[0], /older Swarm/)
 })
 test('each computer stands in one column', () => {
   const m = (id, more) => ({ id, name: id, type: 'ssh', online: false, off: false, error: null, sources: {}, ...more }), i = (id, more) => ({ id, host: id, address: id, name: '', kind: 'Computer', services: [], from: [], machine: null, ...more })

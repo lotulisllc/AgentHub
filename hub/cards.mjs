@@ -29,14 +29,14 @@ const gb = (n) => `${n < 10 * 2 ** 30 ? (n / 2 ** 30).toFixed(1).replace(/\.0$/,
 /** A computer's health: { meters: [[name, percent used, words]], facts, wrong }. wrong: what needs a look, in words. */
 export function health(m, version) {
   const h = data(m, 'health'), facts = [], meters = [], wrong = []
-  if (!h) return { meters, facts, wrong: m.online && m.reads?.length && !m.reads.includes('health') ? ['It has an older Agent Hub, which does not report health. Copy the folder to it again'] : [] }
+  if (!h) return { meters, facts, wrong: m.online && m.reads?.length && !m.reads.includes('health') ? ['It has an older Swarm, which does not report health. Copy the folder to it again'] : [] }
   if (h.cpu != null) meters.push(['Processor', h.cpu, `${h.cpu}%`])
   if (h.memory) meters.push(['Memory', Math.round(h.memory.used / h.memory.total * 100), `${gb(h.memory.used)} of ${gb(h.memory.total)}`])
   if (h.disk) meters.push(['Disk', Math.round((1 - h.disk.free / h.disk.total) * 100), `${gb(h.disk.free)} free`])
   if (low(h.disk)) wrong.push(`The disk is nearly full: ${gb(h.disk.free)} free. Agents stop when it is`)
   if (h.memory && h.memory.used / h.memory.total >= 0.95) wrong.push('Its memory is nearly full')
   if (h.battery != null) { facts.push(`battery ${h.battery}%`); if (h.battery <= 10) wrong.push(`Its battery is at ${h.battery}%`) }
-  if (version && h.hub && h.hub !== version) wrong.push(`It has Agent Hub ${h.hub}, this hub is ${version}. Update the folder there`)
+  if (version && h.hub && h.hub !== version) wrong.push(`It has Swarm ${h.hub}, this hub is ${version}. Update the folder there`)
   return { meters, facts: [h.system, count(h.cores, 'core', 'cores'), h.up ? `on for ${ago(h.up).replace('now', 'less than a minute')}` : '', ...facts].filter(Boolean), wrong }
 }
 /** What an agent last wrote about its plan on this computer: [{ agent, at, name, only, used, resets }]. A period that has

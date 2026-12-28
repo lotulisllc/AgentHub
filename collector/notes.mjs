@@ -6,6 +6,7 @@ import { lstat, open, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { alone } from './util.mjs'
+import { dataDir } from './names.mjs'
 
 export const NOTES = 'AGENT-NOTES.md'
 const MAX = 20000 // characters that are passed on and can be edited on the page
@@ -47,7 +48,7 @@ export async function readNotes(dir, name = NOTES) {
 }
 let last = Promise.resolve()
 /** One change at a time, here and in the other programs on this computer that add notes, so that two cannot both start from the same text. */
-const inTurn = (f) => (...x) => { const mine = last.then(() => alone(join(homedir(), '.agent-hub', 'notes.lock'), 'Notes are being changed on this computer', () => f(...x))); last = mine.catch(() => {}); return mine }
+const inTurn = (f) => (...x) => { const mine = last.then(() => alone(join(dataDir(homedir()), 'notes.lock'), 'Notes are being changed on this computer', () => f(...x))); last = mine.catch(() => {}); return mine }
 /** Writes a file in place. `was`: the mark of what is replaced, or '' for a file that must not be there yet. */
 async function write(dir, name, text, was) {
   const other = () => new Error(`${name} has changed meanwhile. Look at it again before you save`)
@@ -74,7 +75,7 @@ export const addNote = inTurn(async (dir, text, about, by) => {
   const words = text.replace(/\s+/g, ' ').trim(); if (words.length > 500) throw new Error('A note is one short line, 500 characters at most')
   const d = new Date(), line = `- ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}: ${words} (${by})`
   for (let n = 0; ; n += 1) {
-    const now = await readNotes(dir); if (!now) throw new Error('This project has no notes here yet. The person can start them on the Agent Hub page under Notes')
+    const now = await readNotes(dir); if (!now) throw new Error('This project has no notes here yet. The person can start them on the Swarm page under Notes')
     if (now.all.length + line.length + 2 > MAX) throw new Error('The notes are full. Ask the person to shorten them')
     const nl = now.all.includes('\r\n') ? '\r\n' : '\n', lines = now.all.replace(/\s*$/, '').split(/\r?\n/), head = lines.findIndex((l) => l.trim() === HEADS[about])
     let at = lines.length

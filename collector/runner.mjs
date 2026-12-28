@@ -16,7 +16,7 @@ let run = JSON.parse(readFileSync(file('run.json'), 'utf8')), stopped = false, d
 const save = (n, o) => { writeFileSync(file(`${n}.new`), JSON.stringify(o), { mode: 0o600 }); renameSync(file(`${n}.new`), file(n)) }
 /** Whether this is still the turn the task is at: a later reply has taken over from a runner that was asleep. */
 const mine = () => { try { return JSON.parse(readFileSync(file('run.json'), 'utf8')).turn === process.argv[3] } catch { return false } }
-const job = process.env.AGENT_HUB_JOB // set when macOS's launcher started this (desktop.mjs)
+const job = process.env.SWARM_JOB // set when macOS's launcher started this (desktop.mjs)
 const leave = async () => { if (job) await leaveDesktop(job); process.exit(0) }
 if (!mine()) await leave()
 // One runner a turn: macOS's launcher can be slow to say that it started one, and then a second is sent (tasks.mjs launch).
@@ -25,7 +25,7 @@ const beat = () => writeFileSync(file('beat'), String(Date.now()), { mode: 0o600
 beat()
 
 const env = { ...process.env }
-for (const k of Object.keys(env)) if (/^(CLAUDECODE$|CLAUDE_(?!CONFIG_DIR$)|AI_AGENT$|AGENT_HUB_|XPC_SERVICE_NAME$)/.test(k)) delete env[k] // not a part of another session
+for (const k of Object.keys(env)) if (/^(CLAUDECODE$|CLAUDE_(?!CONFIG_DIR$)|AI_AGENT$|SWARM_|XPC_SERVICE_NAME$)/.test(k)) delete env[k] // not a part of another session
 env.PATH = [...new Set([dirname(process.execPath), ...(env.PATH || env.Path || '').split(delimiter), ...(win ? [] : ['/usr/local/bin', '/opt/homebrew/bin', join(homedir(), '.local', 'bin')])])].filter(Boolean).join(delimiter)
 const [cmd, ...first] = task.command
 // Who is running is written down so that a later stop or reply can find them when this process is gone (tasks.mjs endOld).

@@ -1,8 +1,9 @@
 // Getting a computer ready: is it reachable over SSH, is what it needs there, and what to do when it is not.
 import { homedir } from 'node:os'
 import { relative } from 'node:path'
+import { WAS } from '../collector/names.mjs'
 import { run } from '../collector/util.mjs'
-import { agentHub, changeSettings, collector, sshArgs, top } from './config.mjs'
+import { swarm, changeSettings, collector, sshArgs, top } from './config.mjs'
 
 /** Text from another computer, without the characters that can steer a terminal. */
 export const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim()
@@ -23,7 +24,7 @@ export async function examine(m) {
   for (const l of r.out.split('\n')) {
     let d; try { d = JSON.parse(l) } catch { continue }
     if (d?.type === 'doctor' && Array.isArray(d.agents) && Array.isArray(d.problems)) return { report: d }
-    if (d?.type === 'hello') return { error: 'It has an older version of Agent Hub. Copy this folder to it again' }
+    if (d?.type === 'hello') return { error: 'It has an older version of Swarm. Copy this folder to it again' }
   }
   return { error: clean(r.err || 'It gave no answer that could be read'), hint: hint(r.err, m.host)?.todo }
 }
@@ -31,7 +32,7 @@ export async function examine(m) {
 function probe(at) {
   const mine = relative(homedir(), top), own = mine && !mine.startsWith('..') ? mine : null
   const inHome = (p) => `"$HOME"/${quote(p)}`, place = (p) => p.startsWith('~/') ? inHome(p.slice(2)) : quote(p)
-  const dirs = at ? [place(at)] : [...(own ? [inHome(own)] : []), ...['agent-hub', 'Projects/agent-hub', 'Documents/Projects/agent-hub'].map(inHome)]
+  const dirs = at ? [place(at)] : [...(own ? [inHome(own)] : []), ...['', 'Projects/', 'Documents/Projects/'].flatMap((d) => ['swarm', 'Swarm', 'AgentHub', WAS].map((n) => inHome(d + n)))]
   return `for n in "$(command -v node)" /usr/local/bin/node /opt/homebrew/bin/node "$HOME/.local/bin/node" "$HOME/.volta/bin/node" "$HOME"/.nvm/versions/node/*/bin/node; do [ -x "$n" ] && "$n" -e 'process.exit(parseInt(process.versions.node)>=20?0:1)' </dev/null && { echo "NODE=$n"; break; }; done; `
     + `for d in ${dirs.join(' ')}; do [ -f "$d/collector/collect.mjs" ] && { echo "HUB=$d"; break; }; done; echo REACHED`
 }
@@ -41,12 +42,12 @@ export async function prepare(host, at) {
   const got = (k) => new RegExp(`^${k}=(.+)$`, 'm').exec(r.out)?.[1].trim()
   if (!/^REACHED/m.test(r.out)) {
     const h = hint(r.err, host)
-    return { problem: `It could not be used: ${clean(r.err || 'it did not run the check')}`, todo: h?.todo || 'On Windows, say how its collector starts. In a terminal on this computer, with the right path:', run: h ? h.command : `${agentHub()} add ${quote(host)} --command "node C:\\path\\to\\agent-hub\\collector\\collect.mjs"` }
+    return { problem: `It could not be used: ${clean(r.err || 'it did not run the check')}`, todo: h?.todo || 'On Windows, say how its collector starts. In a terminal on this computer, with the right path:', run: h ? h.command : `${swarm()} add ${quote(host)} --command "node C:\\path\\to\\swarm\\collector\\collect.mjs"` }
   }
   if (!got('NODE')) return { problem: 'It was reached, but Node 20 or later was not found on it', todo: 'Install it there from nodejs.org, then try again', run: null }
   if (!got('HUB')) {
-    const own = relative(homedir(), top), to = own.startsWith('..') ? 'agent-hub' : own
-    return { problem: 'It was reached, but Agent Hub is not on it', todo: `Copy it there, then try again. If it is there in another folder: ${agentHub()} add ${host} --at <folder>. To copy it, in a terminal on this computer:`,
+    const own = relative(homedir(), top), to = own.startsWith('..') ? 'swarm' : own
+    return { problem: 'It was reached, but Swarm is not on it', todo: `Copy it there, then try again. If it is there in another folder: ${swarm()} add ${host} --at <folder>. To copy it, in a terminal on this computer:`,
       run: `ssh ${quote(host)} mkdir -p ${quote(quote(to))} && rsync -a --exclude .git --exclude local --exclude machines.json --exclude collector.json --exclude hub.log ${quote(`${top.replace(/\/$/, '')}/`)} ${quote(host)}:${quote(to)}/` }
   }
   return { command: `${quote(got('NODE'))} ${quote(`${got('HUB')}/collector/collect.mjs`)}` }

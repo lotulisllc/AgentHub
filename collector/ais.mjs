@@ -1,12 +1,13 @@
-// The agents that a person added to those the hub knows, in ~/.agent-hub/agents.json on the computer they are on, and the
+// The agents that a person added to those the hub knows, in ~/.swarm/agents.json on the computer they are on, and the
 // models found there. A page can add only a model that was found: which programs may run is decided on the computer itself.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { SERVERS } from './agents/added.mjs'
 import { AGENTS, agentOf, can } from './agents/index.mjs'
 import { alone } from './util.mjs'
+import { dataDir } from './names.mjs'
 
-const file = (home) => join(home, '.agent-hub', 'agents.json'), words = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string' && !x.includes('\0')), PROMPTS = ['stdin', 'argument', 'file']
+const file = (home) => join(dataDir(home), 'agents.json'), words = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string' && !x.includes('\0')), PROMPTS = ['stdin', 'argument', 'file']
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._:+-]{0,39}$/u, MODEL = /^[\w][\w./:@+-]{0,199}$/
 const address = (s) => { try { const u = new URL(s); return /^https?:$/.test(u.protocol) && !u.username && !u.password && !/["'\s\\]/.test(s) } catch { return false } }
 /** Why this cannot be an agent, or ''. */
@@ -26,7 +27,7 @@ export function readAdded(home, problems = []) {
   return Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([n, how]) => { const w = wrong(n, how); if (w) problems.push(`${n}: ${w}`); return !w }))
 }
 /** Changes the list while no other program does. */
-const save = (home, change) => alone(join(home, '.agent-hub', 'agents.lock'), 'Another program is changing the list of AIs', () => {
+const save = (home, change) => alone(join(dataDir(home), 'agents.lock'), 'Another program is changing the list of AIs', () => {
   const f = file(home); let o = {}; try { o = JSON.parse(readFileSync(f, 'utf8')) } catch (e) { if (e.code !== 'ENOENT') throw new Error(`${f} could not be read: ${e.message}`) }
   mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeFileSync(`${f}.new`, `${JSON.stringify({ ...o, agents: change({ ...o.agents }) }, null, 2)}\n`, { mode: 0o600 }); renameSync(`${f}.new`, f)
 })

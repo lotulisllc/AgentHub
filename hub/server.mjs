@@ -11,11 +11,12 @@ import { newsWatcher, tell } from './alerts.mjs'
 import { cards } from './cards.mjs'
 import { SOURCES, checked } from './check.mjs'
 import { clean, enlist, examine, isHost, prepare } from './computers.mjs'
-import { VERSION, changeSettings, collector, isName, namedHubs, networkFile, queueFile, service, settings, top } from './config.mjs'
+import { VERSION, changeSettings, collector, isHub, isName, namedHubs, networkFile, queueFile, service, settings, top } from './config.mjs'
 import { finder } from './network.mjs'
 import { idleSeconds, newTopic, phoneSettings, send as sendToPhone, toPhone, whenToTell } from './phone.mjs'
 import { workQueue } from './queue.mjs'
 import { run, stopAll } from '../collector/util.mjs'
+
 
 const here = dirname(fileURLToPath(import.meta.url))
 let cfg, port, cfgPath, name
@@ -135,7 +136,7 @@ async function hubs() {
   let first = []; try { first = [{ name: '', port: settings('').port }] } catch { /* its settings are broken */ }
   return Promise.all([...first, ...namedHubs()].map(async (h) => {
     if (h.name === name) return { ...h, port: server.address().port, running: true, here: true }
-    let running = false; try { const o = await (await fetch(`http://127.0.0.1:${h.port}/config`, { signal: AbortSignal.timeout(1500) })).json(); running = o.app === 'agent-hub' && o.hub === h.name } catch { /* not running */ }
+    let running = false; try { const o = await (await fetch(`http://127.0.0.1:${h.port}/config`, { signal: AbortSignal.timeout(1500) })).json(); running = isHub(o) && o.hub === h.name } catch { /* not running */ }
     return { ...h, running, here: false }
   }))
 }
@@ -163,7 +164,7 @@ const HERE = {
     if (what === 'off') { change(cfg.phone.server ? { server: cfg.phone.server } : undefined); return }
     if (what === 'set') { const on = options.split(','); change({ ...cfg.phone, titles: on.includes('titles'), done: on.includes('done'), always: on.includes('always') }); return }
     if (what !== 'test') throw new Error('Unknown request')
-    const error = await sendToPhone(phone, ['Agent Hub', 'This is a test. Alerts will look like this']); phoneLast = { at: Date.now(), error }; push(network()); if (error) throw new Error(`The test was not sent. ${error}`)
+    const error = await sendToPhone(phone, ['Swarm', 'This is a test. Alerts will look like this']); phoneLast = { at: Date.now(), error }; push(network()); if (error) throw new Error(`The test was not sent. ${error}`)
   },
   queue: ({ id, agent, machine, cwd, name: same, mode, prompt, from }) => queue.add({ id, agent, machine, cwd, same, mode, prompt, after: from }),
   queuenow: (b) => queue.now(b), queuefirst: (b) => queue.first(b), queuedrop: (b) => queue.drop(b),
@@ -171,8 +172,8 @@ const HERE = {
   hubs: async () => ({ hubs: await hubs() }),
   hub: async ({ name: which }) => {
     if (which && !isName(which)) throw new Error('Use small letters, digits and "-" for its name')
-    const env = { ...process.env }; for (const k of ['AGENT_HUB_CONFIG', 'AGENT_HUB_PORT', 'AGENT_HUB_NAME']) delete env[k]
-    const r = await run(process.execPath, [join(top, 'bin', 'agent-hub.mjs'), ...(which ? ['--hub', which] : []), '--no-open'], { env, timeout: 14000 })
+    const env = { ...process.env }; for (const k of ['SWARM_CONFIG', 'SWARM_PORT', 'SWARM_NAME']) delete env[k]
+    const r = await run(process.execPath, [join(top, 'bin', 'swarm.mjs'), ...(which ? ['--hub', which] : []), '--no-open'], { env, timeout: 14000 })
     if (!r.ok) throw new Error(r.err); return { hubs: await hubs() }
   },
 }
@@ -215,13 +216,13 @@ const server = createServer((req, res) => {
   }
   if (req.url === '/api/state') return json([...machines.values()])
   if (req.url === '/api/network') return json(network())
-  if (req.url === '/config') return json({ app: 'agent-hub', version: VERSION, hub: name, pid: process.pid, settings: cfgPath, atLogin: process.env.XPC_SERVICE_NAME === service(), runUrl, sources: SOURCES })
+  if (req.url === '/config') return json({ app: 'swarm', version: VERSION, hub: name, pid: process.pid, settings: cfgPath, atLogin: process.env.XPC_SERVICE_NAME === service(), runUrl, sources: SOURCES })
   const f = Object.hasOwn(FILES, req.url) && FILES[req.url]
   if (f) { res.writeHead(200, { 'content-type': `${f[1]}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': CSP, 'referrer-policy': 'no-referrer' }).end(readFileSync(join(here, f[0]))); return }
   res.writeHead(404).end()
 })
 server.on('error', (e) => { console.error(e.message); process.exit(1) })
-server.listen(port, '127.0.0.1', () => { console.log(`Agent Hub: http://localhost:${server.address().port}`); for (const m of cfg.machines) connect(m); if (cfg.search !== false && (cfg.networkCommand || !net.looked())) net.find('look'); else net.locate() })
+server.listen(port, '127.0.0.1', () => { console.log(`Swarm: http://localhost:${server.address().port}`); for (const m of cfg.machines) connect(m); if (cfg.search !== false && (cfg.networkCommand || !net.looked())) net.find('look'); else net.locate() })
 setInterval(() => push({ beat: true }), 5000) // the page calls its data old when these stop
 const news = newsWatcher(), forPhone = (c) => c.alert || c.away
 let phoneNews = newsWatcher(forPhone, true), idle = null, looking = false

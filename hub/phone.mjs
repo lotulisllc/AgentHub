@@ -46,7 +46,7 @@ export async function toPhone(now, news, still = () => true) {
   for (const c of few) {
     const p = now(); if (!p || p.topic !== topic) break
     if (c && ((c.away?.done && !p.done) || !still(c))) continue
-    error = await send(p, c ? phoneWords(c, p.titles) : ['Agent Hub', `${news.length} things need a look on the board`]) || error
+    error = await send(p, c ? phoneWords(c, p.titles) : ['Swarm', `${news.length} things need a look on the board`]) || error
   }
   return error
 }

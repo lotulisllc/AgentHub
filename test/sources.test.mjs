@@ -11,7 +11,7 @@ import { gitReader, inside } from '../collector/sources/git.mjs'
 import { run } from '../collector/util.mjs'
 
 const a = (...content) => JSON.stringify({ type: 'assistant', message: { content } })
-const temp = (t) => { const d = mkdtempSync(join(tmpdir(), 'agent-hub-')); t.after(() => rmSync(d, { recursive: true, force: true, maxRetries: 5 })); return d }
+const temp = (t) => { const d = mkdtempSync(join(tmpdir(), 'swarm-')); t.after(() => rmSync(d, { recursive: true, force: true, maxRetries: 5 })); return d }
 const g = (dir, ...x) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...x], { stdio: ['ignore', 'pipe', 'ignore'] }).toString()
 const repo = (dir) => { mkdirSync(dir, { recursive: true }); g(dir, 'init', '-q', '-b', 'main'); g(dir, 'commit', '-q', '--allow-empty', '-m', 'one'); return dir }
 const reader = (roots, o = {}) => gitReader([roots].flat(), { gap: 0, busy: () => false, ...o })
@@ -132,7 +132,7 @@ for (const stubborn of [true, false]) test(`a command that does not end is stopp
   await new Promise((x) => setTimeout(x, 300)); assert.equal(statSync(f).size, size)
 })
 test('Mistral Vibe: running, blocked, finished, crashed and failed sessions, with helpers counted for their session', async (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'agent-hub-')), root = join(home, 'session'), now = Date.now(); t.after(() => rmSync(home, { recursive: true, force: true }))
+  const home = mkdtempSync(join(tmpdir(), 'swarm-')), root = join(home, 'session'), now = Date.now(); t.after(() => rmSync(home, { recursive: true, force: true }))
   mkdirSync(join(root, 'active'), { recursive: true })
   const put = (id, status, { lock = null, kind = 'root', of = id, age = 0, lines = [] } = {}) => {
     const d = join(root, 'unified', id), at = new Date(now - age); mkdirSync(join(d, 'journal'), { recursive: true })

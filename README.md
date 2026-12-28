@@ -1,12 +1,12 @@
-# Agent Hub
+# Swarm
 
 One live page showing what your coding agents are doing on all your computers, and the git work they have left uncommitted, unpushed or unmerged. If you allow it, you can start tasks from it too, with Claude, Codex, Gemini, Grok, Meta, Mistral, a model on your own computer or [any other AI that has a command](#any-ai). You can put work in a [queue](#queue) that starts by itself, have one agent review another's work, hand work over when an agent runs out, keep notes for each project that every agent gets, and let your own chats hand out work to the other agents.
 
 It reads the session files that Claude Code, Codex and Mistral Vibe already write, so chats open in VS Code appear without any setup in VS Code. It also sees what they have running, and so tells long tests from an agent that is [stuck](#stuck-agents-and-collisions).
 
-![A 40 second tour with made-up sample data from a bakery: the board, plan usage, reviews by other agents, project notes, phone alerts, computers, network and git work](docs/demo.gif)
+![A 50 second tour with made-up sample data from a bakery: the board, the queue, plan usage, reviews by other agents, project notes, phone alerts, computers, network and git work](docs/demo.gif)
 
-Latest version: 0.11.0. See [What's new](CHANGELOG.md).
+Latest version: 0.12.0. Up to 0.11 it was called Agent Hub: [how to move over](#from-agent-hub-to-swarm). See [What's new](CHANGELOG.md).
 
 ## What you need
 
@@ -29,26 +29,26 @@ There is nothing to compile and nothing else to download, apart from the optiona
 Do this in a terminal on the computer where you want to see the dashboard. Put the folder somewhere it can stay: the command, the Mac app and the editor extension all use it from there. The address is under the green Code button on GitHub.
 
 ```
-git clone <address> agent-hub
-cd agent-hub
+git clone <address> swarm
+cd swarm
 npm link
-agent-hub
+swarm
 ```
 
-1. `npm link` gives you the `agent-hub` command in every folder. If it says "permission denied", use `sudo npm link`, or skip it and write `node bin/agent-hub.mjs` in place of `agent-hub`.
-2. `agent-hub` starts the hub in the background and asks where you want to see it: its own window, VS Code, Cursor or Chrome.
+1. `npm link` gives you the `swarm` command in every folder. If it says "permission denied", use `sudo npm link`, or skip it and write `node bin/swarm.mjs` in place of `swarm`.
+2. `swarm` starts the hub in the background and asks where you want to see it: its own window, VS Code, Cursor or Chrome.
 3. The board fills by itself. Sessions appear within seconds. Git work can take a minute or more (see [Reading](#reading)).
-4. `agent-hub doctor` says what does not work on your computers and how to put it right.
+4. `swarm doctor` says what does not work on your computers and how to put it right.
 
-You can close the terminal: the hub goes on until `agent-hub quit` or a restart of the computer. To start it at every login on a Mac: `agent-hub service install`. The page is also at http://localhost:4780, on that computer only.
+You can close the terminal: the hub goes on until `swarm quit` or a restart of the computer. To start it at every login on a Mac: `swarm service install`. The page is also at http://localhost:4780, on that computer only.
 
 Next steps, both optional: [start agents from the page](#starting-tasks) and [connect your other computers](#computers).
 
-To look at it first with sample data: `AGENT_HUB_CONFIG=examples/demo.json npm start`, then open http://localhost:4781. Ctrl+C ends it.
+To look at it first with sample data: `SWARM_CONFIG=examples/demo.json npm start`, then open http://localhost:4781. Ctrl+C ends it.
 
 ## Common questions
 
-**How does it start?** `agent-hub` starts the hub in the background and opens the board. Closing the board or the terminal stops nothing; `agent-hub quit` does.
+**How does it start?** `swarm` starts the hub in the background and opens the board. Closing the board or the terminal stops nothing; `swarm quit` does.
 
 **How do computers connect?** One computer runs the hub and reaches the others over SSH. Each needs this folder, Node and git. The Computers section lists the ones it finds; choose one and press Connect (see [Computers](#computers)). When one drops off, its cards are marked as old and the hub keeps trying to reach it.
 
@@ -56,7 +56,7 @@ To look at it first with sample data: `AGENT_HUB_CONFIG=examples/demo.json npm s
 
 **Can I run more than one?** Yes. Separate hubs on one computer or network each have their own computers and page (see [Separate hubs](#separate-hubs)).
 
-**Are sessions added by themselves?** Yes. Claude Code, Codex and Mistral Vibe write each session to files on their computer. Agent Hub reads those every few seconds, so a new session appears without any setup. Other AIs show while they are open in a terminal, with less detail (see [Any AI](#any-ai)).
+**Are sessions added by themselves?** Yes. Claude Code, Codex and Mistral Vibe write each session to files on their computer. Swarm reads those every few seconds, so a new session appears without any setup. Other AIs show while they are open in a terminal, with less detail (see [Any AI](#any-ai)).
 
 **Do I need VS Code or Cursor?** No. Sessions in a terminal are seen too, and tasks started from the hub run in the background without an editor.
 
@@ -72,24 +72,43 @@ To look at it first with sample data: `AGENT_HUB_CONFIG=examples/demo.json npm s
 
 | Command | Where it opens |
 |---|---|
-| `agent-hub app` | In a window of its own. On a Mac this is a small app, built on your Mac the first time (needs Apple's command line tools: `xcode-select --install`) and put in `~/Applications`. On Windows and Linux it is an Edge or Chrome window without tabs |
-| `agent-hub vscode` | In a tab of VS Code. Installs a small extension, which also adds an "Agent Hub" button to the bar at the bottom |
-| `agent-hub cursor` | The same in Cursor |
-| `agent-hub chrome` | In Chrome, or your own browser when Chrome is not there |
+| `swarm app` | In a window of its own. On a Mac this is a small app, built on your Mac the first time (needs Apple's command line tools: `xcode-select --install`) and put in `~/Applications`. On Windows and Linux it is an Edge or Chrome window without tabs |
+| `swarm vscode` | In a tab of VS Code. Installs a small extension, which also adds an "Swarm" button to the bar at the bottom |
+| `swarm cursor` | The same in Cursor |
+| `swarm chrome` | In Chrome, or your own browser when Chrome is not there |
 
-Plain `agent-hub` uses the way you chose last. All four show the same hub, at the same time if you like; closing one stops nothing. VS Code and Cursor ask whether Agent Hub may open the link; tick "Do not ask me again" to be asked only once.
+Plain `swarm` uses the way you chose last. All four show the same hub, at the same time if you like; closing one stops nothing. VS Code and Cursor ask whether Swarm may open the link; tick "Do not ask me again" to be asked only once.
 
 ## Update and remove
 
-To update: `git pull` in the folder, `agent-hub quit`, then the command for your way (such as `agent-hub app`), which also renews the app or the extension. If the hub starts at login, run `agent-hub service install` in place of `agent-hub quit`. Do the same `git pull` on your other computers.
+To update: `git pull` in the folder, `swarm quit`, then the command for your way (such as `swarm app`), which also renews the app or the extension. If the hub starts at login, run `swarm service install` in place of `swarm quit`. Do the same `git pull` on your other computers.
 
 To remove it:
 
-1. `agent-hub service remove` if it starts at login, then `agent-hub quit`
-2. Move `~/Applications/Agent Hub.app` to the Trash, and uninstall "Agent Hub" on the Extensions page of VS Code or Cursor
-3. Do the same for each separate hub: `agent-hub hubs` lists them
-4. `npm rm -g agent-hub`, then delete the folder
-5. Delete `~/.agent-hub`. It holds the tasks you started and their answers, so look first whether you want to keep any
+1. `swarm service remove` if it starts at login, then `swarm quit`
+2. Move `~/Applications/Swarm.app` to the Trash, and uninstall "Swarm" on the Extensions page of VS Code or Cursor
+3. Do the same for each separate hub: `swarm hubs` lists them
+4. `npm rm -g swarm`, then delete the folder
+5. Delete `~/.swarm`, or `~/.agent-hub` if you came from there. It holds the tasks you started and their answers, so look first whether you want to keep any
+
+### From Agent Hub to Swarm
+
+Swarm is the new name of Agent Hub. On each computer, in the folder you have:
+
+```
+agent-hub quit
+git pull
+npm rm -g agent-hub
+npm link
+swarm
+```
+
+- If the two `npm` lines say "permission denied", put `sudo` in front of them
+- Your tasks, queue and settings stay where they are, in `~/.agent-hub`. Wherever this page says `~/.swarm`, that folder is meant on your computer
+- The command `agent-hub` still works, and so do settings that start with `AGENT_HUB_`. The folder can keep its name
+- If the hub starts at login, run `swarm service install` in place of `swarm`
+- The Mac app and the editor extension are replaced the next time you run `swarm app`, `swarm vscode` or `swarm cursor`
+- If you connected your chats under Teamwork, press **Connect** there once more
 
 ## What it is made of
 
@@ -105,23 +124,23 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 
 | Command | What it does |
 |---|---|
-| `agent-hub` | Opens the dashboard the way you chose last, and starts the hub if it is not running |
-| `agent-hub status` | Every computer, what needs you and what is running (`--json` for scripts) |
-| `agent-hub run claude "explain this project"` | Starts a task in this folder. It may only read, unless you add `--edit` |
-| `agent-hub run laptop codex "fix the tests" --in my-app --edit` | The same on another computer, in a project there |
-| `agent-hub run claude "write the tests" --edit --later` | Puts it in the [queue](#queue). `--after last` has it follow the last one there; `run any claude … --in my-app --later` takes whichever computer has room first |
-| `agent-hub queue` | What waits, in order, and why. `now`, `first` or `drop` with a number changes one; `pause` and `go` are for all of it |
-| `agent-hub review codex` | Has Codex look at the changes in this folder. `all` asks every agent; `--uncommitted` leaves commits out |
-| `agent-hub usage` | How much of each agent's plan is used (`--json` for scripts) |
-| `agent-hub ai` | The AIs on this computer, and how to add one |
-| `agent-hub add <ssh host>` | Checks another computer and adds it |
-| `agent-hub --hub work` | A separate hub called "work". Every command here takes `--hub` |
-| `agent-hub hubs` | The hubs on this computer |
-| `agent-hub doctor` | Says what does not work and how to put it right: Node, git, sign-ins, connections |
-| `agent-hub quit` | Stops the hub. Running tasks go on |
-| `agent-hub service install` | Starts the hub at login (macOS); `remove` undoes it |
+| `swarm` | Opens the dashboard the way you chose last, and starts the hub if it is not running |
+| `swarm status` | Every computer, what needs you and what is running (`--json` for scripts) |
+| `swarm run claude "explain this project"` | Starts a task in this folder. It may only read, unless you add `--edit` |
+| `swarm run laptop codex "fix the tests" --in my-app --edit` | The same on another computer, in a project there |
+| `swarm run claude "write the tests" --edit --later` | Puts it in the [queue](#queue). `--after last` has it follow the last one there; `run any claude … --in my-app --later` takes whichever computer has room first |
+| `swarm queue` | What waits, in order, and why. `now`, `first` or `drop` with a number changes one; `pause` and `go` are for all of it |
+| `swarm review codex` | Has Codex look at the changes in this folder. `all` asks every agent; `--uncommitted` leaves commits out |
+| `swarm usage` | How much of each agent's plan is used (`--json` for scripts) |
+| `swarm ai` | The AIs on this computer, and how to add one |
+| `swarm add <ssh host>` | Checks another computer and adds it |
+| `swarm --hub work` | A separate hub called "work". Every command here takes `--hub` |
+| `swarm hubs` | The hubs on this computer |
+| `swarm doctor` | Says what does not work and how to put it right: Node, git, sign-ins, connections |
+| `swarm quit` | Stops the hub. Running tasks go on |
+| `swarm service install` | Starts the hub at login (macOS); `remove` undoes it |
 
-`--wait` prints the answer when it is there, and `-` takes the task from another command: `git diff | agent-hub run claude - --wait`.
+`--wait` prints the answer when it is there, and `-` takes the task from another command: `git diff | swarm run claude - --wait`.
 
 ## What it shows
 
@@ -181,7 +200,7 @@ An agent can be silent for a long time because it works, or because it is stuck.
 | nearly used up, used up | An agent wrote down that 90% or all of its plan is used |
 | same folder | Two or more agents that may change files are working in one checkout. Each git worktree counts as its own |
 
-These are signs, not proof: nothing is stopped for you. Agents known to be reading only do not count as a collision. While git work could not be read lately, which its own card says, a collision may be missed or be out of date. A chat in VS Code does count, because it may change files. New task and `agent-hub run --edit` warn before they start a second one.
+These are signs, not proof: nothing is stopped for you. Agents known to be reading only do not count as a collision. While git work could not be read lately, which its own card says, a collision may be missed or be out of date. A chat in VS Code does count, because it may change files. New task and `swarm run --edit` warn before they start a second one.
 
 You are told about them once with a notification on the hub's computer (macOS, and Linux with `notify-send`), also when the page is closed. Tasks started from the hub also tell you when they need an answer. Set `"alerts": false` in `machines.json` to turn that off. To pass them on some other way, set `alertCommand` to a command of your own; it gets a title and a text as its last two arguments. The text names the task and its computer, never what the agent said.
 
@@ -225,7 +244,7 @@ Off until you set `"allowStart": true` in `collector.json` on a computer. Each c
 - The agents use your own sign-in and count towards your plan. Your hooks and settings for that folder apply.
 - At most 3 tasks run at once on a computer (`maxTasks`). To have more wait their turn, use the [queue](#queue).
 - A task goes on when the hub or the connection stops. A restart of its computer ends it; its card then says "stalled", and a reply continues it.
-- What you asked, what a reviewer or the next agent was told, the answers and the agent's output (up to 100 MB a turn) are kept in `~/.agent-hub/tasks`, readable only by you, until you delete them. The page shows a task's last 6 turns.
+- What you asked, what a reviewer or the next agent was told, the answers and the agent's output (up to 100 MB a turn) are kept in `~/.swarm/tasks`, readable only by you, until you delete them. The page shows a task's last 6 turns.
 - The page has no login. With this on, **any program or user on the hub's computer can start agents as you**. Leave it off on a shared computer.
 
 ## Queue
@@ -258,7 +277,7 @@ Held tasks move to **Needs you**, and you are told like for anything else there.
 - One hub at a time works from a queue. A second one with the same settings says so, and takes over when the first has stopped.
 - No task starts twice, also when the connection breaks at the wrong moment.
 - Reviews, handovers and replies are not queued.
-- The queue, with what you wrote, is in `~/.agent-hub/queue.json` on the hub's computer, readable only by you. Each separate hub has its own.
+- The queue, with what you wrote, is in `~/.swarm/queue.json` on the hub's computer, readable only by you. Each separate hub has its own.
 
 ## Any AI
 
@@ -286,7 +305,7 @@ Gemini refuses a folder it does not trust. Open Gemini there once and choose to 
 For a model that runs somewhere else, add it in a terminal on the computer that will use it. The address must offer OpenAI's "responses" interface:
 
 ```
-agent-hub ai add "Home model" --model my-model --server http://127.0.0.1:8080/v1
+swarm ai add "Home model" --model my-model --server http://127.0.0.1:8080/v1
 ```
 
 Small models often cannot use tools well enough to work on code.
@@ -296,7 +315,7 @@ Small models often cannot use tools well enough to work on code.
 Say what starts it, and what it is given to only read or to change files. Do this in a terminal on the computer it is on. For one, OpenCode:
 
 ```
-agent-hub ai add OpenCode --edits="run" --prompt argument -- opencode
+swarm ai add OpenCode --edits="run" --prompt argument -- opencode
 ```
 
 - `--edits="…"` is what follows the command when it may change files, and `--reads="…"` when it may only read. Leave out the one it does not have: the hub then does not offer it.
@@ -305,7 +324,7 @@ agent-hub ai add OpenCode --edits="run" --prompt argument -- opencode
 - **The hub cannot hold such an AI to its word.** What `--reads` really stops is up to that program. Try it out first, by asking it to write.
 - A web page cannot add a program, only a model that was found on that computer.
 
-`agent-hub ai` lists what is there, `agent-hub ai remove <name>` takes one out. They are kept in `~/.agent-hub/agents.json`.
+`swarm ai` lists what is there, `swarm ai remove <name>` takes one out. They are kept in `~/.swarm/agents.json`.
 
 ### What has been tried
 
@@ -318,7 +337,7 @@ Open a card of finished work, or of a folder under "To commit or merge", and pre
 - **What they get:** the changes as text, either only what is not committed or everything not merged yet, new files included. They can also read the other files in that project, and can change nothing.
 - **What comes back:** a card under Done that says "ready" or "changes needed", with the problems found. The folder's own card shows the verdict too. **Have it fixed** gives the findings to an agent of your choice.
 - **What is left out:** files that usually hold keys or passwords (`.env`, `*.pem`, `credentials.json` and the like), files that are not text, and very long ones. The card names each. This goes by the file's name only, so a password inside another file is passed on, and Claude and Codex could still open a file they were asked not to.
-- In a terminal: `agent-hub review all --wait` prints the answers and ends with code 1 when changes are needed, so a script can use it.
+- In a terminal: `swarm review all --wait` prints the answers and ends with code 1 when changes are needed, so a script can use it.
 
 A review is an opinion, not a test. Two agents that agree can still both be wrong.
 
@@ -408,7 +427,7 @@ A board of its own, with a card for each computer:
 |---|---|
 | Found | Computers on your network or in your SSH settings that this hub does not have yet |
 | Needs setup | You tried to connect it and something is missing. The card says what to do, with the command to copy |
-| Connected | The hub sees its work now. The card shows its health: processor, memory, disk, battery, how long it has been on, the agents at work, and what needs a look, such as a disk that is nearly full or an older Agent Hub |
+| Connected | The hub sees its work now. The card shows its health: processor, memory, disk, battery, how long it has been on, the agents at work, and what needs a look, such as a disk that is nearly full or an older Swarm |
 | Disconnected | It is offline, or you switched it off here. The hub keeps trying the ones that are offline |
 
 The first time a hub starts, it looks for computers by itself. This is a quiet look: it asks devices to announce themselves (Bonjour, as Macs and printers do all the time) and reads your SSH settings file (without running anything in it), known hosts and the addresses this computer has already talked to. It logs in nowhere. **Look for computers** does it again, and `"search": false` in `machines.json` stops it from happening by itself.
@@ -419,7 +438,7 @@ The first time a hub starts, it looks for computers by itself. This is a quiet l
 2. Key login that works: `ssh <host> true` finishes without a question
 3. Node 20 or later, git, and this folder
 
-In a terminal the same is `agent-hub add <ssh host>`. A Windows computer can only be added that way, with `--command`.
+In a terminal the same is `swarm add <ssh host>`. A Windows computer can only be added that way, with `--command`.
 
 By hand: copy `machines.example.json` to `machines.json` and add the others. `command` needs the full path to Node, because SSH does not load your shell profile.
 
@@ -427,19 +446,19 @@ By hand: copy `machines.example.json` to `machines.json` and add the others. `co
 
 Lists everything found on your network: computers, printers, phones, TVs and what cannot be told. **Scan the network** finds more than the quiet look: it tries every address of this computer's own private networks, and a few well-known ports on each device that is there. It never starts by itself. On a network at work, ask first: a scan can set off alarms.
 
-It takes about ten seconds for a thousand addresses. On a network with more than 1,022, only the 254 around this computer are tried. "Looks like" is a guess from what a device offers. What was found stays in `~/.agent-hub/network.json`, readable only by you.
+It takes about ten seconds for a thousand addresses. On a network with more than 1,022, only the 254 around this computer are tried. "Looks like" is a guess from what a device offers. What was found stays in `~/.swarm/network.json`, readable only by you.
 
 ### Separate hubs
 
 Several hubs can run on one computer, each with its own computers, settings, page, log and window. For example, one for two computers at work and another for the rest:
 
 ```
-agent-hub --hub work
+swarm --hub work
 ```
 
-This makes the hub "work" the first time and opens it. It starts empty: choose its computers in its Computers section. `--hub work` goes with every command, such as `agent-hub --hub work status` or `agent-hub --hub work service install`. The button **Separate hubs** under Computers lists, starts and makes them too, and `agent-hub hubs` shows them in the terminal.
+This makes the hub "work" the first time and opens it. It starts empty: choose its computers in its Computers section. `--hub work` goes with every command, such as `swarm --hub work status` or `swarm --hub work service install`. The button **Separate hubs** under Computers lists, starts and makes them too, and `swarm hubs` shows them in the terminal.
 
-Hubs on different computers on one network know nothing of each other either. A computer that is in two hubs shows its sessions in both, so put each in one. To remove a hub: `agent-hub --hub work quit` (and `service remove`, if it starts at login), then delete `~/.agent-hub/hubs/work`.
+Hubs on different computers on one network know nothing of each other either. A computer that is in two hubs shows its sessions in both, so put each in one. To remove a hub: `swarm --hub work quit` (and `service remove`, if it starts at login), then delete `~/.swarm/hubs/work`.
 
 ## Settings
 
@@ -450,7 +469,7 @@ Hubs on different computers on one network know nothing of each other either. A 
 - `roots`: folders to scan for git repositories, up to two levels down
 - `work`: a command that prints your orders, lanes and blockers as JSON (see `examples/work-plugin.mjs`), run every 3 minutes. Computers whose plug-in gives the same `queue` name share one list
 
-`machines.json`, on the hub (a separate hub has its own in `~/.agent-hub/hubs/<name>`): `port`, `machines` (`type` is `local`, `ssh`, or `command` with a list that starts a collector some other way), `quietMinutes`, `alerts` and `alertCommand` (see Stuck agents), `phone` (see On your phone), `search` (see Computers), `networkCommand`, a command of your own that prints what is on your network in place of the hub's own search (see `examples/demo.mjs`), and `runUrl`, the address behind the "Run an agent" link. For full terminals and more kinds of agent, [Codeman](https://github.com/Ark0N/Codeman) can sit beside the hub.
+`machines.json`, on the hub (a separate hub has its own in `~/.swarm/hubs/<name>`): `port`, `machines` (`type` is `local`, `ssh`, or `command` with a list that starts a collector some other way), `quietMinutes`, `alerts` and `alertCommand` (see Stuck agents), `phone` (see On your phone), `search` (see Computers), `networkCommand`, a command of your own that prints what is on your network in place of the hub's own search (see `examples/demo.mjs`), and `runUrl`, the address behind the "Run an agent" link. For full terminals and more kinds of agent, [Codeman](https://github.com/Ark0N/Codeman) can sit beside the hub.
 
 ## What to trust
 
@@ -468,7 +487,7 @@ Hubs on different computers on one network know nothing of each other either. A 
 - Nothing leaves your computers through the hub itself, except phone alerts once you turn them on (see [On your phone](#on-your-phone)). Agents talk to their own services, as always.
 - The names of running programs are read on each computer. What was typed after them is used there to tell tests from a build, and does not leave that computer.
 - The collectors only read, apart from the tasks you start, the notes you change and the tools you connect under [Teamwork](#teamwork), and do not open key or login files. From `~/.claude.json`, which also holds your account's name and settings, only the plan figures are used. A review reads new files that git does not know yet, except those named above. Git runs with optional locks, hooks, file monitors, network access and a repository's own filter commands turned off (Git LFS stays on, unless the repository adds commands to it).
-- `machines.json` and `collector.json` name commands that run as you. Your work plug-in is your own code: Agent Hub cannot limit what it does.
+- `machines.json` and `collector.json` name commands that run as you. Your work plug-in is your own code: Swarm cannot limit what it does.
 
 ## Adding an agent
 
@@ -485,4 +504,4 @@ Test what "only read" really stops, by asking the agent to write in every way it
 
 ## Licence
 
-Copyright 2026 Lotulis LLC. Anyone may use, install, change and share Agent Hub for any noncommercial purpose, under the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use is not allowed. When you share it, include the LICENSE file.
+Copyright 2026 Lotulis LLC. Anyone may use, install, change and share Swarm for any noncommercial purpose, under the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use is not allowed. When you share it, include the LICENSE file.

@@ -15,15 +15,18 @@ import { git, inside, parseWorktrees } from './sources/git.mjs'
 import { mistralReader } from './sources/mistral.mjs'
 import { mayIn } from './team.mjs'
 import { findAgents, taskList } from './tasks.mjs'
+import { agentOf, can } from './agents/index.mjs'
+import { addedPrograms, readAdded } from './ais.mjs'
+import { processes, terminalReader } from './sources/activity.mjs'
 import { short, stopAll } from './util.mjs'
 
 const top = join(dirname(fileURLToPath(import.meta.url)), '..'), KNOWN = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']
 const folder = { type: 'string', description: 'The full path of the folder you work in now' }, id = { type: 'string', description: 'The id that hand_out_work gave' }
 const tool = (name, title, description, properties, required, annotations) => ({ name, title, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, annotations: { title, openWorldHint: false, ...annotations } })
 export const TOOLS = [
-  tool('who_is_working', 'See who is working', 'Lists the coding agents (Claude, Codex, Mistral) at work in this project on this computer, what each is doing, and which agents you can hand work to. Look here before you hand out work or change files that another agent may be changing.', { folder }, ['folder'], { readOnlyHint: true }),
+  tool('who_is_working', 'See who is working', 'Lists the coding agents at work in this project on this computer, what each is doing, and which agents you can hand work to. Look here before you hand out work or change files that another agent may be changing.', { folder }, ['folder'], { readOnlyHint: true }),
   tool('hand_out_work', 'Hand work to another agent', 'Starts another coding agent on a piece of work in this project, at once, and gives its id. It knows nothing of this chat, so say everything it needs: the goal, the files, what is decided, what done means. Then call get_answer. Use it when the person asks for another agent, or has agreed to it. To ask the same agent something more, give the id of its earlier work as "go_on_with".', {
-    folder: { type: 'string', description: 'The full path of the project folder the work is in. Another worktree of the same project is possible' }, work: { type: 'string', description: 'The whole instruction' }, agent: { type: 'string', enum: ['Claude', 'Codex', 'Mistral'], description: 'Who does it. Without this, another agent than you when there is one' },
+    folder: { type: 'string', description: 'The full path of the project folder the work is in. Another worktree of the same project is possible' }, work: { type: 'string', description: 'The whole instruction' }, agent: { type: 'string', description: 'Who does it, by a name that who_is_working gives. Without this, another agent than you when there is one' },
     may_change_files: { type: 'boolean', description: 'true: it may change files. Without this it can only read. The project must allow it' }, go_on_with: id }, ['folder', 'work'], { readOnlyHint: false, destructiveHint: true }),
   tool('get_answer', 'Get the answer', 'Waits for work that was handed out and gives its answer. When it says that the work goes on, call it again, or do something else first.', { folder, id }, ['folder', 'id'], { readOnlyHint: true }),
   tool('stop_work', 'Stop handed-out work', 'Stops work that this chat handed out.', { folder, id }, ['folder', 'id'], { readOnlyHint: false, destructiveHint: true }),
@@ -37,7 +40,12 @@ const treeOf = (p, x) => p.trees.filter((t) => inside(x, t)).sort((a, b) => b.le
 const brief = (by, work, edit) => `${by}, another coding agent, hands you this work from a chat that the person has open in this project:\n\n${work}\n\nNobody can answer questions while you work, so make sensible choices and say which. ${edit ? 'You may change files in this folder. Keep to what was asked.' : 'You can only read: do not try to change anything.'} End with a short report for ${by}: what you ${edit ? 'did, which files you changed, what you checked' : 'found, and where'}, and what is left or unsure.`
 
 /** The tools over a home folder. `chat`: { source, agent, id, at } of the chat that asks: id null when it did not say, at: the folders it is open in. */
-export function team(home, cfg, { agents = findAgents(home, cfg.agents), readers = [() => claude(home), codexReader(home), mistralReader(home)], waits = 50000 } = {}) {
+/** The AIs in a terminal, from two looks: whether one works is told by the processor time it used between them. */
+export function terminals(home, { wait = 3000, ...how } = {}) {
+  const tasks = taskList(home), read = terminalReader({ own: () => tasks.running().map((t) => t.pid), more: () => addedPrograms(home), ps: processes, ...how }) // each look is a new one
+  return async () => { const one = await read(); if (!one.items.length) return one; await new Promise((r) => setTimeout(r, wait)); return read() }
+}
+export function team(home, cfg, { agents = findAgents(home, cfg.agents), readers = [() => claude(home), codexReader(home), mistralReader(home), terminals(home)], waits = 50000 } = {}) {
   /** Where a chat is open. Codex names only git projects, so for another folder its own record of the chat is read. */
   const openIn = async (chat) => { if (chat.at?.length || chat.source !== 'codex' || !chat.id) return chat.at || []; try { return (await readers[1]()).items.filter((s) => s.id === chat.id && s.cwd).map((s) => s.cwd) } catch { return [] } }
   /** The project a folder is in, and what the person allows there: { main, trees, at, may }. Only for a chat that is open in it, or in a folder that holds it. */
@@ -51,6 +59,8 @@ export function team(home, cfg, { agents = findAgents(home, cfg.agents), readers
     const from = await openIn(chat); if (!from.some((d) => trees.some((t) => inside(d, t) || inside(t, d)))) throw new Error(`This chat is open in ${from.join(' and ') || 'a folder it does not name'}, not in that project. Only a chat that is open in the project, or in a folder that holds it, can use Agent Hub there`)
     return { main: trees[0], trees, at, may }
   }
+  /** The agents that can do this: an added one may be only for reading, or not hold to it. */
+  const able = (mode) => { const more = readAdded(home); return Object.keys(agents).filter((a) => { const it = agentOf(a, more[a]); return it && can(it)[mode] }) }
   const tasks = (p) => taskList(home, { agents, knows: (x) => p.trees.includes(x), checkout: (x) => treeOf(p, x) || x, limit: Number(cfg.maxTasks) || 3, notes: (cwd, writes) => notesFor(cwd, p.main, writes) })
   /** Those in this project itself. A folder in it can be a git project of its own, which has its own permission. */
   async function within(p, items) {
@@ -58,7 +68,7 @@ export function team(home, cfg, { agents = findAgents(home, cfg.agents), readers
     for (const { cwd } of items) if (cwd && !own.has(cwd)) { let is = false; if (p.trees.some((t) => inside(cwd, t))) { const r = await git(cwd, ['worktree', 'list', '--porcelain']); is = !r.ok || parseWorktrees(r.out)[0]?.path === p.main } own.set(cwd, is) }
     return items.filter((s) => own.get(s.cwd))
   }
-  const chats = async (p) => (await Promise.all(readers.map(async (read, i) => { try { return (await within(p, (await read()).items)).map((s) => ({ ...s, source: ['claude', 'codex', 'mistral'][i] })) } catch { return [] } }))).flat()
+  const chats = async (p) => (await Promise.all(readers.map(async (read, i) => { try { return (await within(p, (await read()).items)).map((s) => ({ ...s, source: ['claude', 'codex', 'mistral', 'others'][i] })) } catch { return [] } }))).flat()
   const mine = (p, id) => { const t = tasks(p).find(id); if (!t || !p.trees.includes(t.cwd)) throw new Error('There is no such work in this project'); return t } // handed-out work is always in a checkout itself
   const DO = {
     async who_is_working({ folder: path }, chat) {
@@ -71,7 +81,7 @@ export function team(home, cfg, { agents = findAgents(home, cfg.agents), readers
       if (typeof work !== 'string' || !work.trim()) throw new Error('Say what should be done')
       if (work.length > 40000) throw new Error('That text is too long')
       const p = await project(path, chat), list = tasks(p), old = earlier ? mine(p, earlier) : null
-      const mode = old ? old.mode : edit === true ? 'edit' : 'read', who = old ? old.agent : agent || Object.keys(agents).find((a) => a !== chat.agent) || Object.keys(agents)[0], cwd = old ? old.cwd : p.at
+      const mode = old ? old.mode : edit === true ? 'edit' : 'read', who = old ? old.agent : Object.keys(agents).find((a) => a.toLowerCase() === String(agent || '').toLowerCase()) || agent || able(mode).find((a) => a !== chat.agent) || able(mode)[0], cwd = old ? old.cwd : p.at
       if (mode === 'edit' && chat.reads) throw new Error('This chat can only read, so it cannot hand out work that changes files')
       if (mode === 'edit') { const other = (await chats(p)).find((s) => s.id !== chat.id && s.state === 'working' && !s.reads && treeOf(p, s.cwd) === treeOf(p, cwd) && !list.list().items.some((t) => t.session === s.id)); if (other) throw new Error(`${other.agent} ("${short(other.title, 80)}") is at work in ${cwd} and may change files there. Wait, or use another worktree`) }
       const task = await list.ask({ id: old ? old.id : randomUUID(), again: !!old, agent: who, cwd, mode, prompt: work.trim(), input: brief(chat.agent, work.trim(), mode === 'edit'), by: chat, allowed: () => cfg.allowStart === true ? mayIn(home, p.main) : null })
@@ -113,7 +123,7 @@ async function serve() {
   const path = process.env.AGENT_HUB_COLLECTOR || join(top, 'collector.json'), version = JSON.parse(readFileSync(join(top, 'package.json'), 'utf8')).version
   // Read for each request: what the person turns off is off at once, also in chats that are open.
   const settings = () => { try { return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {} } catch { return {} } }
-  const readers = [() => claude(homedir()), codexReader(homedir()), mistralReader(homedir())], doing = new Map(); let client = '', closing = false
+  const readers = [() => claude(homedir()), codexReader(homedir()), mistralReader(homedir()), terminals(homedir())], doing = new Map(); let client = '', closing = false
   const say = (o) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...o })}\n`)
   async function take(m) {
     if (m.method === 'notifications/cancelled') { const d = doing.get(m.params?.requestId); if (d) d.gone = true; return }

@@ -2,6 +2,12 @@
 
 The newest version is on top. To get it, see [Update and remove](README.md#update-and-remove). Update your other computers too: a computer with an older version still shows its sessions, but the newer features do not work for it.
 
+## 0.10.0 (27 December 2026)
+
+- **Any AI.** Gemini, Grok and Meta (Muse Code) are now standard. Models in Ollama or LM Studio on your own computer are found, and added with one click. Any other AI that has a command is added with `agent-hub ai add`. [More](README.md#any-ai)
+- **Quiet or stuck.** The hub now sees what an agent has running: tests, a build or another command, and whether it gets anywhere. Long tests stay under Working. A command that does nothing for 10 minutes becomes a "no progress" card. macOS and Linux. [More](README.md#stuck-agents-and-collisions)
+- AIs that are open in a terminal show on the board, also those that keep no record the hub can read.
+
 ## 0.9.0 (27 December 2026)
 
 - **Teamwork.** Your own Claude and Codex chats can see who else is working in the project, hand out work to another agent, and get the answer back in the same chat. Off until you connect a chat and allow it in a project. [More](README.md#teamwork)

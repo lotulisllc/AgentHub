@@ -11,8 +11,8 @@ export const until = (t, now = Date.now()) => t - now < 60000 ? 'less than a min
 export const data = (m, s) => m.sources[s]?.data
 export const fresh = (m, s) => !!(m.online && m.sources[s]?.fresh)
 export const sessions = (m, s) => data(m, s)?.items || []
-export const CHATS = ['claude', 'codex', 'mistral'], AGENTS = ['tasks', ...CHATS] // the sources that hold agents at work
-export const NAMES = { tasks: 'tasks', claude: 'Claude sessions', codex: 'Codex sessions', mistral: 'Mistral sessions', git: 'git work', docs: 'documents', health: 'its health', usage: 'plan use', notes: 'project notes', team: 'teamwork', work: 'orders and lanes' }
+export const CHATS = ['claude', 'codex', 'mistral', 'others'], AGENTS = ['tasks', ...CHATS] // the sources that hold agents at work
+export const NAMES = { tasks: 'tasks', claude: 'Claude sessions', codex: 'Codex sessions', mistral: 'Mistral sessions', others: 'AIs in a terminal', activity: 'what agents have running', git: 'git work', docs: 'documents', health: 'its health', usage: 'plan use', ai: 'its AIs', notes: 'project notes', team: 'teamwork', work: 'orders and lanes' }
 /** Sources a connected computer has not answered for yet. */
 export const awaited = (m) => m.online ? Object.keys(NAMES).filter((s) => !m.sources[s] && (!m.reads?.length || m.reads.includes(s))) : []
 
@@ -104,12 +104,27 @@ export function toReview(m, cwd) {
 export const workers = (m, cwd) => { const at = keyOf(m, checkoutOf(m, cwd)); return [...new Set(AGENTS.flatMap((x) => sessions(m, x)).filter((s) => s.cwd && s.mode !== 'read' && !s.reads && keyOf(m, checkoutOf(m, s.cwd)) === at).map((s) => s.agent))] }
 export const writersIn = (m, cwd) => writers(m).get(keyOf(m, checkoutOf(m, cwd)))?.list || []
 const LOOP = 5 // the same step this many times in a row; healthy sessions were not seen to reach 3
-/** Why an agent that counts as working may be stuck: [state, explanation], or null. */
-export function stuck(m, s, now = Date.now()) {
+/** What an agent has running, as last seen: { kind, name, since, moved }, kind null when nothing runs. Or null when that is not known. */
+export const running = (m, source, s) => s.state === 'working' && fresh(m, 'activity') ? data(m, 'activity').items.find((a) => a.source === source && a.id === s.id) || null : null
+const named = (a) => a.name && a.name !== 'a command' ? ` (${a.name})` : ''
+const VERB = { tests: 'Tests have run', build: 'A build has run', server: 'A server has run', command: 'A command has run' }, MIN = 60000
+/** The same in words, once it has gone on for a minute. '' when there is nothing to say. */
+export function runningText(a, now = Date.now()) {
+  if (!a?.kind || now - a.since < MIN) return ''
+  const still = now - a.moved
+  return `${VERB[a.kind] || VERB.command} for ${ago(a.since, now)}${named(a)}${a.kind === 'server' ? '' : still < 2 * MIN ? a.kind === 'tests' ? ' and are getting on' : ' and is getting on' : `. Nothing has moved for ${ago(a.moved, now)}`}`
+}
+/** Why an agent that counts as working may be stuck: [state, explanation], or null. `a`: what it has running. */
+export function stuck(m, s, now = Date.now(), a = null) {
   if (s.state !== 'working') return null
   if (s.repeats >= LOOP) return ['looping', `The same step ${s.repeats} times in a row`]
-  const silent = now - new Date(s.at || now)
-  return silent > (m.quietMs || 15 * 60000) ? ['quiet', `Nothing heard for ${ago(s.at, now)}. It may wait for your permission in its own window, run something long, or be stuck`] : null
+  const silent = now - new Date(s.at || now), quiet = m.quietMs || 15 * MIN, soon = Math.min(quiet, 10 * MIN)
+  if (a?.kind && a.kind !== 'server') {
+    // A command that uses the processor or writes something is work, however long the agent itself is silent.
+    return silent > soon && now - a.moved > soon ? ['no progress', `${VERB[a.kind] || VERB.command} for ${ago(a.since, now)}${named(a)}, but for ${ago(a.moved, now)} it has hardly used the processor and written nothing that can be seen. It may be stuck, or wait for something outside this computer`] : null
+  }
+  if (a) return silent > quiet ? ['quiet', `Nothing heard for ${ago(s.at, now)}, and nothing it started is at work. It probably waits for your permission in its own window, or for an answer from its service`] : null
+  return silent > quiet ? ['quiet', `Nothing heard for ${ago(s.at, now)}. It may wait for your permission in its own window, run something long, or be stuck`] : null
 }
 /** Folders on a computer where a task may start, by project: { name, repo, folders: [{ path, label }] }. */
 export function places(m) {
@@ -148,14 +163,14 @@ export function cards(all, now = Date.now()) {
     /** Who took this work over after it stopped. When it goes on by itself again, it counts as its own again. */
     const next = (source, s) => { const t = taken.get(`${source}|${s.id}`); return t && s.state !== 'working' && t.started >= (Number(s.at) || 0) ? t : null }
     for (const t of sessions(m, 'tasks')) {
-      const to = next('tasks', t), bad = stuck(m, t, now), col = to ? 'done' : bad ? 'needs' : { working: 'work', done: 'done', stopped: 'done' }[t.state] || 'needs'
+      const to = next('tasks', t), runs = running(m, 'tasks', t), bad = stuck(m, t, now, runs), col = to ? 'done' : bad ? 'needs' : { working: 'work', done: 'done', stopped: 'done' }[t.state] || 'needs'
       const note = t.error || (t.now ? `Now: ${t.now}` : t.refused.length ? `Was not allowed to use: ${t.refused.join(', ')}` : '')
-      add(col, 'session', m, `task ${t.id}`, bad?.[0] || t.verdict || t.state, t.title, [[t.agent, t.from?.kind === 'handoff' ? `taken over from ${t.from.agent}` : t.from?.kind === 'review' ? 'review' : t.from?.kind === 'asked' ? `handed out by ${t.from.agent}` : 'started here', folder(t.cwd)].join(' · '), to && `Handed over to ${to.agent}`, bad?.[1], note, t.verdict ? t.last.replace(/^\W*verdict\W+(ready|changes needed)\W*/i, '') : t.last], t.at, { off: !fresh(m, 'tasks'), alert: col === 'needs' ? alert(m, t, bad, 'tasks') : null, away: t.state === 'done' && !to && t.from?.kind !== 'asked' ? { ...alert(m, t, null, 'tasks'), done: true, at: t.at } : null, task: { ...t, machine: m.id }, work: { machine: m.id, source: 'tasks', id: t.id, agent: t.agent, cwd: t.cwd, title: t.title, mode: t.mode, review: t.from?.kind === 'review' } })
+      add(col, 'session', m, `task ${t.id}`, bad?.[0] || t.verdict || t.state, t.title, [[t.agent, t.from?.kind === 'handoff' ? `taken over from ${t.from.agent}` : t.from?.kind === 'review' ? 'review' : t.from?.kind === 'asked' ? `handed out by ${t.from.agent}` : 'started here', folder(t.cwd)].join(' · '), to && `Handed over to ${to.agent}`, bad?.[1] || runningText(runs, now), note, t.verdict ? t.last.replace(/^\W*verdict\W+(ready|changes needed)\W*/i, '') : t.last], t.at, { off: !fresh(m, 'tasks'), alert: col === 'needs' ? alert(m, t, bad, 'tasks') : null, away: t.state === 'done' && !to && t.from?.kind !== 'asked' ? { ...alert(m, t, null, 'tasks'), done: true, at: t.at } : null, task: { ...t, machine: m.id }, work: { machine: m.id, source: 'tasks', id: t.id, agent: t.agent, cwd: t.cwd, title: t.title, mode: t.mode, review: t.from?.kind === 'review' } })
     }
     for (const src of CHATS) for (const s of sessions(m, src)) {
       if (mine.has(s.id)) continue
-      const to = next(src, s), bad = stuck(m, s, now), col = to ? 'done' : bad ? 'needs' : { 'needs you': 'needs', stalled: 'needs', failed: 'needs', 'out of usage': 'needs', working: 'work', done: 'done' }[s.state] || 'idle'
-      add(col, 'session', m, `${s.agent} ${s.id}`, bad?.[0] || s.state, s.title, [[s.agent, s.where, folder(s.cwd)].filter(Boolean).join(' · '), to && `Handed over to ${to.agent}`, bad?.[1], ...(asked.get(s.id) || []).slice(0, 3).map((t) => `Handed to ${t.agent}: ${t.state}`), s.now ? `Now: ${s.now}` : s.last], s.at,
+      const to = next(src, s), runs = running(m, src, s), bad = stuck(m, s, now, runs), col = to ? 'done' : bad ? 'needs' : { 'needs you': 'needs', stalled: 'needs', failed: 'needs', 'out of usage': 'needs', working: 'work', done: 'done' }[s.state] || 'idle'
+      add(col, 'session', m, `${s.agent} ${s.id}`, bad?.[0] || s.state, s.title, [[s.agent, s.where, folder(s.cwd)].filter(Boolean).join(' · '), to && `Handed over to ${to.agent}`, bad?.[1] || runningText(runs, now), ...(asked.get(s.id) || []).slice(0, 3).map((t) => `Handed to ${t.agent}: ${t.state}`), s.now ? `Now: ${s.now}` : s.last], s.at,
         { off: !fresh(m, src), alert: col === 'needs' && s.state !== 'needs you' ? alert(m, s, bad, src) : null, away: col === 'needs' && s.state === 'needs you' ? alert(m, s, null, src) : null, work: { machine: m.id, source: src, id: s.id, agent: s.agent, cwd: s.cwd, title: s.title } }) // a chat's question is already in front of its reader
     }
     for (const { path, list } of writers(m).values()) if (list.length > 1) {

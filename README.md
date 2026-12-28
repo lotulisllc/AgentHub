@@ -1,17 +1,17 @@
 # Agent Hub
 
-One live page showing what your coding agents are doing on all your computers, and the git work they have left uncommitted, unpushed or unmerged. If you allow it, you can start new Claude, Codex and Mistral tasks from it too, have one agent review another's work, hand work over when an agent runs out, keep notes for each project that every agent gets, and let your own chats hand out work to the other agents.
+One live page showing what your coding agents are doing on all your computers, and the git work they have left uncommitted, unpushed or unmerged. If you allow it, you can start tasks from it too, with Claude, Codex, Gemini, Grok, Meta, Mistral, a model on your own computer or [any other AI that has a command](#any-ai). You can have one agent review another's work, hand work over when an agent runs out, keep notes for each project that every agent gets, and let your own chats hand out work to the other agents.
 
-It reads the session files that Claude Code, Codex and Mistral Vibe already write, so chats open in VS Code appear without any setup in VS Code.
+It reads the session files that Claude Code, Codex and Mistral Vibe already write, so chats open in VS Code appear without any setup in VS Code. It also sees what they have running, and so tells long tests from an agent that is [stuck](#stuck-agents-and-collisions).
 
 ![A 40 second tour with made-up sample data from a bakery: the board, plan usage, reviews by other agents, project notes, phone alerts, computers, network and git work](docs/demo.gif)
 
-Latest version: 0.9.0. See [What's new](CHANGELOG.md).
+Latest version: 0.10.0. See [What's new](CHANGELOG.md).
 
 ## What you need
 
 - Node 20 or later (`node --version`; from [nodejs.org](https://nodejs.org) or `brew install node`) and git
-- At least one of Claude Code, Codex or Mistral Vibe, used on that computer before
+- At least one AI, used on that computer before: Claude Code, Codex, Gemini CLI, Grok Build, Muse Code (Meta) or Mistral Vibe. Or [another one](#any-ai)
 - macOS or Linux. Windows has not been tried yet
 
 That is enough for one computer. To see your other computers too, do this on each of them first:
@@ -56,7 +56,7 @@ To look at it first with sample data: `AGENT_HUB_CONFIG=examples/demo.json npm s
 
 **Can I run more than one?** Yes. Separate hubs on one computer or network each have their own computers and page (see [Separate hubs](#separate-hubs)).
 
-**Are sessions added by themselves?** Yes. Claude Code, Codex and Mistral Vibe write each session to files on their computer. Agent Hub reads those every few seconds, so a new session appears without any setup.
+**Are sessions added by themselves?** Yes. Claude Code, Codex and Mistral Vibe write each session to files on their computer. Agent Hub reads those every few seconds, so a new session appears without any setup. Other AIs show while they are open in a terminal, with less detail (see [Any AI](#any-ai)).
 
 **Do I need VS Code or Cursor?** No. Sessions in a terminal are seen too, and tasks started from the hub run in the background without an editor.
 
@@ -66,7 +66,7 @@ To look at it first with sample data: `AGENT_HUB_CONFIG=examples/demo.json npm s
 
 **What if an agent reaches its limit?** The Usage section shows how much of each plan is used, and a card warns you at 90%. **Hand over** has another agent go on with the work (see [Handing over](#handing-over)).
 
-**Can I add another AI?** Yes, with some code: two small files for an AI that has a command of its own (see [Adding an agent](#adding-an-agent)).
+**Can I add another AI?** Yes, any that has a command, and models that run on your own computer. No code is needed (see [Any AI](#any-ai)).
 
 ## Four ways to see it
 
@@ -111,6 +111,7 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 | `agent-hub run laptop codex "fix the tests" --in my-app --edit` | The same on another computer, in a project there |
 | `agent-hub review codex` | Has Codex look at the changes in this folder. `all` asks every agent; `--uncommitted` leaves commits out |
 | `agent-hub usage` | How much of each agent's plan is used (`--json` for scripts) |
+| `agent-hub ai` | The AIs on this computer, and how to add one |
 | `agent-hub add <ssh host>` | Checks another computer and adds it |
 | `agent-hub --hub work` | A separate hub called "work". Every command here takes `--hub` |
 | `agent-hub hubs` | The hubs on this computer |
@@ -124,12 +125,13 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 
 ![The board with made-up sample data from a bakery: what needs you, what is queued, working and done, on two computers](docs/board.png)
 
-A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has Agents, [Usage](#usage), [Computers](#computers), [Network](#network), Insights, Code base, Apps (your projects), [Notes](#notes), [Teamwork](#teamwork) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
+A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has [Agents](#any-ai), [Usage](#usage), [Computers](#computers), [Network](#network), Insights, Code base, Apps (your projects), [Notes](#notes), [Teamwork](#teamwork) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
 
 | Cards | Source |
 |---|---|
 | Needs you | Sessions that asked a question, agents that may be stuck, agents in each other's way, blocked orders, computers offline |
 | Sessions | Claude Code (`~/.claude/sessions`), Codex (`~/.codex/sessions`) and Mistral Vibe (`~/.vibe/logs/session`), the last two for 24 hours. Where `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `VIBE_HOME` is set, those folders instead |
+| AIs in a terminal | Grok, Gemini, Muse Code, OpenCode, Aider, Goose, Crush, Amp, Qwen Code, Droid, Copilot, Cursor's agent, and those you added, while they are open in a terminal on macOS or Linux |
 | Branches | Uncommitted files, unpushed commits, and branches not merged into the default branch |
 | Orders, Lane issues | Your own plug-in, if you add one |
 
@@ -145,6 +147,8 @@ While something is read for the first time after the hub started, its column say
 | Git work | Every git repository and worktree in your project folders. Each one gets a `git status`, one after the other so the computer stays quick. The first round takes a minute or more when you have many or large projects | A project an agent is working in: about every half minute. The others: every 10 to 30 minutes |
 | Docs | The newest Markdown files in the same project folders | About every minute |
 | Notes | `AGENT-NOTES.md` in the same project folders, and whether `CLAUDE.md` and `AGENTS.md` there point to it | Every 10 seconds |
+| What agents have running | The system's list of processes. For a command that is silent, also the size of the files it writes to; they are not opened | Every 5 seconds, while an agent works |
+| AIs and models | Which commands are installed, and what Ollama and LM Studio on that computer list | Every 15 seconds |
 | Health | The system's own figures for processor, memory, disk and battery | Every 10 seconds |
 | Usage | The same session files, and the plan figures in `~/.claude.json` | Every minute |
 
@@ -152,12 +156,26 @@ The project folders are `~/Documents`, `~/Projects`, `~/Developer`, `~/code` and
 
 ## Stuck agents and collisions
 
+An agent can be silent for a long time because it works, or because it is stuck. To tell them apart, the hub looks every 5 seconds at what each working agent has running: tests, a build or another command. A command gets on when it uses the processor, starts something new, or writes to a file.
+
+| What it sees | What the card says |
+|---|---|
+| A command that gets on | It stays under Working, however long it takes: "Tests have run for 24 min (npm test) and are getting on" |
+| A command that hardly used the processor and wrote nothing for 10 minutes | **no progress**, with for how long. It may be stuck, or wait for something outside this computer |
+| Nothing running, and the agent has said nothing for 15 minutes | **quiet**. It probably waits for your permission, or for its service |
+
+- Only the kind of command and the program's own name are shown, like "npm test" or "ffmpeg". Nothing else that was typed is, for that could hold a password.
+- A server that keeps running, like `npm run dev`, is not taken for work.
+- Output that goes straight to the agent, not to a file, cannot be measured. A command that waits for the internet and writes no file can be called "no progress" while all is well.
+- For a Codex chat in VS Code this works when it is the only Codex chat at work in its folder. Otherwise, and on Windows, only the time since it was last heard counts.
+
 | Card | When |
 |---|---|
-| quiet | A working agent has said nothing for 15 minutes (`quietMinutes`). It may wait for a permission in its own window, run something long, or be stuck |
+| quiet | A working agent has said nothing for 15 minutes (`quietMinutes`), and nothing it started is at work |
+| no progress | The command it waits for has done nothing for 10 minutes |
 | looping | It took the very same step 5 times in a row |
 | out of usage, failed | Its last answer was an error from its service |
-| stalled | A Codex turn that wrote nothing for 10 minutes, or a task whose runner is gone |
+| stalled | A Codex turn that wrote nothing for 10 minutes and has no command running, or a task whose runner is gone |
 | nearly used up, used up | An agent wrote down that 90% or all of its plan is used |
 | same folder | Two or more agents that may change files are working in one checkout. Each git worktree counts as its own |
 
@@ -192,13 +210,14 @@ What to know before you turn it on:
 
 Off until you set `"allowStart": true` in `collector.json` on a computer. Each computer decides for itself; restart the hub afterwards.
 
-**New task** then starts Claude Code, Codex or Mistral Vibe in a folder the hub already shows. You can stop it, and reply to it when its turn ends. Chats you opened yourself in VS Code can be seen, not answered.
+**New task** then starts an AI in a folder the hub already shows. You can stop it, and reply to it when its turn ends. Chats you opened yourself in VS Code can be seen, not answered.
 
 | Choice | Claude | Codex | Mistral |
 |---|---|---|---|
 | Only read (the default) | Can only read and search files; your MCP servers are off | Read-only sandbox | Can only read files and list folders. Commands are refused, so it cannot search the way the others do |
 | Change files | Changes files without asking. Anything else is refused unless your Claude settings allow it | Changes files and runs commands without asking. Its sandbox lets it write in that folder and the system's temporary folders, without network access | Changes files in that folder. Commands and other folders are refused unless your Vibe settings allow them |
 
+- What the other AIs may do is under [Any AI](#any-ai).
 - Mistral's VS Code extension has no command of its own. Its sessions show without it; to start tasks, install [Vibe's command line](https://github.com/mistralai/mistral-vibe). It uses the same sign-in.
 - On a Mac reached over SSH, tasks run in the desktop session of the person logged in there, because sign-ins are kept in a keychain that SSH cannot open. With nobody logged in, they are started over SSH and an agent may say it is not signed in.
 - The agents use your own sign-in and count towards your plan. Your hooks and settings for that folder apply.
@@ -206,6 +225,57 @@ Off until you set `"allowStart": true` in `collector.json` on a computer. Each c
 - A task goes on when the hub or the connection stops. A restart of its computer ends it; its card then says "stalled", and a reply continues it.
 - What you asked, what a reviewer or the next agent was told, the answers and the agent's output (up to 100 MB a turn) are kept in `~/.agent-hub/tasks`, readable only by you, until you delete them. The page shows a task's last 6 turns.
 - The page has no login. With this on, **any program or user on the hub's computer can start agents as you**. Leave it off on a shared computer.
+
+## Any AI
+
+![The Agents section with made-up sample data: which AIs are ready on each computer, and how to install the others](docs/agents.png)
+
+**Agents** in the menu lists the AIs on each computer. All of them can be given tasks and handovers, and can take on work that a chat hands out. Those that can be started to only read can review too.
+
+### Standard ones
+
+They are found by themselves once their command is installed and signed in.
+
+| AI | Command | Only read | Change files |
+|---|---|---|---|
+| Claude, Codex, Mistral | `claude`, `codex`, `vibe` | See [Starting tasks](#starting-tasks) | |
+| Gemini ([Gemini CLI](https://geminicli.com/docs/get-started/installation/)) | `gemini` | Can only read and search files | Changes files in that folder. Commands are refused unless your Gemini settings allow them |
+| Grok ([Grok Build](https://docs.x.ai/build/overview)) | `grok` | Can only read, in its read-only sandbox | Changes files in that folder. Commands are refused unless your Grok settings allow them |
+| Meta ([Muse Code](https://dev.meta.ai/docs/muse-code)) | `muse` | Writing and commands are off | Changes files and runs commands in that folder, in its sandbox |
+
+Gemini refuses a folder it does not trust. Open Gemini there once and choose to trust it.
+
+### Models on your own computer
+
+[Ollama](https://ollama.com) and [LM Studio](https://lmstudio.ai) are found while they run. Press **Add** beside a model, and it is one of your agents. A model alone can only talk, so [Codex](https://developers.openai.com/codex/cli/) does the reading and writing for it, with the same sandbox as Codex itself. Codex must be installed, but the work goes to your model.
+
+For a model that runs somewhere else, add it in a terminal on the computer that will use it. The address must offer OpenAI's "responses" interface:
+
+```
+agent-hub ai add "Home model" --model my-model --server http://127.0.0.1:8080/v1
+```
+
+Small models often cannot use tools well enough to work on code.
+
+### Any other AI with a command
+
+Say what starts it, and what it is given to only read or to change files. Do this in a terminal on the computer it is on. For one, OpenCode:
+
+```
+agent-hub ai add OpenCode --edits="run" --prompt argument -- opencode
+```
+
+- `--edits="…"` is what follows the command when it may change files, and `--reads="…"` when it may only read. Leave out the one it does not have: the hub then does not offer it.
+- `--prompt` says how it gets the task: `stdin` (the default), `argument` (as the last word) or `file` (the last word is a file with the task in it).
+- What it prints is its answer. It does not remember earlier turns, so a reply sends the talk so far along.
+- **The hub cannot hold such an AI to its word.** What `--reads` really stops is up to that program. Try it out first, by asking it to write.
+- A web page cannot add a program, only a model that was found on that computer.
+
+`agent-hub ai` lists what is there, `agent-hub ai remove <name>` takes one out. They are kept in `~/.agent-hub/agents.json`.
+
+### What has been tried
+
+The real programs of Gemini, Grok, Muse Code and Codex with a local model were run through the hub on a Mac, with a stand-in for the model that tried to write in every task. "Only read" wrote nothing. They have not been tried with a signed-in Gemini, Grok or Meta account, nor with a real model in Ollama or LM Studio. On Windows, programs that npm installs (Gemini, for one) are not found.
 
 ## Reviews
 
@@ -342,7 +412,7 @@ Hubs on different computers on one network know nothing of each other either. A 
 `collector.json`, on each computer (see `collector.example.json`):
 
 - `allowStart`, `maxTasks`: see Starting tasks
-- `agents`: where an agent's command is, if it is not found by itself: `{ "Codex": "/path/to/codex" }`
+- `agents`: where a standard agent's command is, if it is not found by itself: `{ "Codex": "/path/to/codex" }`
 - `roots`: folders to scan for git repositories, up to two levels down
 - `work`: a command that prints your orders, lanes and blockers as JSON (see `examples/work-plugin.mjs`), run every 3 minutes. Computers whose plug-in gives the same `queue` name share one list
 
@@ -362,10 +432,13 @@ Hubs on different computers on one network know nothing of each other either. A 
 - The page shows the last message of each session. That text travels only over your own SSH connections.
 - The hub looks at the network only as described under [Computers](#computers) and [Network](#network). What it finds stays on this computer.
 - Nothing leaves your computers through the hub itself, except phone alerts once you turn them on (see [On your phone](#on-your-phone)). Agents talk to their own services, as always.
+- The names of running programs are read on each computer. What was typed after them is used there to tell tests from a build, and does not leave that computer.
 - The collectors only read, apart from the tasks you start, the notes you change and the tools you connect under [Teamwork](#teamwork), and do not open key or login files. From `~/.claude.json`, which also holds your account's name and settings, only the plan figures are used. A review reads new files that git does not know yet, except those named above. Git runs with optional locks, hooks, file monitors, network access and a repository's own filter commands turned off (Git LFS stays on, unless the repository adds commands to it).
 - `machines.json` and `collector.json` name commands that run as you. Your work plug-in is your own code: Agent Hub cannot limit what it does.
 
 ## Adding an agent
+
+To use another AI you need no code (see [Any AI](#any-ai)). To make one standard, with its own chats on the board:
 
 1. `collector/agents/<name>.mjs`: its command, the arguments for "only read" and "change files", and what its output says. Add it to `index.mjs` there. This lets the hub start it.
 2. `collector/sources/<name>.mjs`: reads its sessions. Add it to the jobs in `collect.mjs`, to `hub/check.mjs`, and to `CHATS` and `NAMES` in `hub/cards.mjs`. This puts its own chats on the board.

@@ -4,7 +4,7 @@ import { short, stepAfter } from '../util.mjs'
 
 const tool = (d) => String(d.detail?.toolName || d.title || 'an action').replace(/^file_system\./, '')
 export default {
-  name: 'Mistral', command: 'vibe', extension: 'mistralai.mistral-vibe-code-', signedIn: null, // it has no command that says
+  name: 'Mistral', command: 'vibe', extension: 'mistralai.mistral-vibe-code-', signedIn: null, install: 'https://docs.mistral.ai/mistral-vibe/introduction/install', // no command says whether it is signed in
   inExtension: () => [],
   takesId: true,
   exitSays: true, // no line says that the turn is over: ending without an error does
@@ -20,4 +20,5 @@ export default {
     const denied = d.state?.error?.code === 'tool_denied'
     return { ...run, step: stepAfter(run.step, tool(d), d.detail?.input ?? d.detail?.display?.summary), now: short(d.detail?.display?.summary || tool(d), 120), refused: denied ? [...new Set([...(run.refused || []), short(tool(d), 40)])] : run.refused }
   },
+  edits: 'It can change files in that folder. Commands and anything outside it are refused, unless your Vibe settings already allow them.',
 }

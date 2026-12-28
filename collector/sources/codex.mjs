@@ -29,7 +29,7 @@ export function readTurn(path, size) {
     if (t.open !== null || max >= size || max > 128 * 1024 * 1024) return { ...t, end }
   }
 }
-export function codexReader(home) {
+export function codexReader(home, { runs = () => false } = {}) { // runs(id): whether a command of this chat is running
   const root = codexDir(home), sessions = join(root, 'sessions'), files = new Map()
   let names = new Map(), namesKey = '', walked = 0
   const list = (d) => { try { return readdirSync(d, { withFileTypes: true }) } catch (e) { if (e.code === 'ENOENT') return []; throw e } }
@@ -65,7 +65,7 @@ export function codexReader(home) {
         if (!f.meta) f.meta = parse(firstLine(p))?.payload
         files.set(p, f)
       } catch (e) { problems.push(`${p}: ${e.code || e.message}`); continue }
-      const { meta, open, last, step, failed, reads } = f, quiet = now - st.mtimeMs > STALE
+      const { meta, open, last, step, failed, reads } = f, quiet = now - st.mtimeMs > STALE && !runs(String(meta?.id))
       if (!meta?.id) { if (now - st.mtimeMs > 5000) problems.push(`${p}: could not be understood`); continue }
       const src = typeof meta.originator === 'string' ? meta.originator : typeof meta.source === 'string' ? meta.source : ''
       items.push({ agent: 'Codex', id: String(meta.id), title: String(names.get(meta.id) || (/exec/.test(src) ? 'Automated Codex run' : 'Codex session')), cwd: String(meta.cwd || ''),

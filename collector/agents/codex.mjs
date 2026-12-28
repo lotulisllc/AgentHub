@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { short, stepAfter } from '../util.mjs'
 
 export default {
-  name: 'Codex', command: 'codex', extension: 'openai.chatgpt-', signedIn: ['login', 'status'],
+  name: 'Codex', command: 'codex', extension: 'openai.chatgpt-', signedIn: ['login', 'status'], install: 'https://developers.openai.com/codex/cli/',
   inExtension: (d, exe) => { try { return readdirSync(join(d, 'bin')).map((n) => join(d, 'bin', n, `codex${exe}`)) } catch { return [] } },
   args: ({ write, session, resume }) => ['exec', '--json', '--skip-git-repo-check', '--sandbox', write ? 'workspace-write' : 'read-only', '-c', 'approval_policy="never"',
     '-c', 'sandbox_workspace_write.writable_roots=[]', '-c', 'sandbox_workspace_write.network_access=false', // whatever the person's own Codex settings add
@@ -18,4 +18,5 @@ export default {
     if (d.type === 'turn.failed' || d.type === 'error') return { ...run, now: null, failed: short(d.error?.message || d.message || 'the agent reported an error', 300) }
     return run
   },
+  edits: 'It can change files and run commands in that folder, and write in the system\'s temporary folders. It has no network access and cannot ask you first.',
 }

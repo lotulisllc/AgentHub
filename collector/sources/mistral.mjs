@@ -87,7 +87,7 @@ export function mistralReader(home, { starts = processStarts, root = join(proces
       } catch (e) { if (e.code !== 'ENOENT') problems.push(`${dir}: ${e.code || e.message}`) }
       const status = s.status.type, live = alive(locks.get(s.id)), busy = status === 'running' || status === 'blocked'
       const state = busy && !live ? (now - at > 10000 ? 'stalled' : 'working') : status === 'running' ? 'working' : status === 'blocked' ? 'needs you' : status === 'failed' ? (outOfUsage(s.status.message) ? 'out of usage' : 'failed') : status === 'idle' ? 'done' : 'unknown'
-      items.push({ agent: 'Mistral', id: String(s.id), title: short(s.title || s.preview || 'Mistral session', 80), cwd: String(cwd || ''), state, where: '', now: state === 'working' ? f.work?.now || null : null,
+      items.push({ agent: 'Mistral', id: String(s.id), pid: live ? locks.get(s.id).process_id : null, title: short(s.title || s.preview || 'Mistral session', 80), cwd: String(cwd || ''), state, where: '', now: state === 'working' ? f.work?.now || null : null,
         last: state === 'failed' || state === 'out of usage' ? short(s.status.message) : f.work?.last || '', at, repeats: state === 'working' ? f.work?.step?.n || 0 : 0 })
     }
     return { items: items.sort((a, b) => b.at - a.at), problems }

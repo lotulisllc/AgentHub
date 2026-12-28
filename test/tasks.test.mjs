@@ -118,7 +118,7 @@ test('the whole way: only the hub\'s own page can start a task, and only where i
   writeFileSync(join(sessions, '1.json'), JSON.stringify({ pid: process.pid, sessionId: 'x', cwd: s.work, status: 'idle', startedAt: Date.now() }))
   for (const allowStart of [false, true]) {
     const cfg = join(s.home, 'c.json'), hubCfg = join(s.home, 'm.json')
-    writeFileSync(cfg, JSON.stringify({ roots: [], allowStart, agents: { Claude: [process.execPath, join(s.home, 'fake.cjs')], Codex: ['none'] } })); writeFileSync(hubCfg, JSON.stringify({ machines: [{ id: 'm', name: 'M', type: 'local' }] }))
+    writeFileSync(cfg, JSON.stringify({ roots: [], allowStart, agents: { Claude: [process.execPath, join(s.home, 'fake.cjs')], Codex: ['none'] } })); writeFileSync(hubCfg, JSON.stringify({ search: false, machines: [{ id: 'm', name: 'M', type: 'local' }] }))
     const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url))], { env: { ...process.env, HOME: s.home, USERPROFILE: s.home, AGENT_HUB_CONFIG: hubCfg, AGENT_HUB_COLLECTOR: cfg, AGENT_HUB_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'] })
     const gone = new Promise((r) => hub.on('exit', r)); t.after(() => hub.kill('SIGKILL'))
     const port = await new Promise((r) => hub.stdout.on('data', (d) => { const m = /localhost:(\d+)/.exec(d); if (m) r(Number(m[1])) })), host = `localhost:${port}`

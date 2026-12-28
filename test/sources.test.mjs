@@ -54,6 +54,7 @@ test('Codex: old folders, long files, growth, more than 25 sessions and unreadab
   assert.equal(one.items.length, 31); assert.equal(state(one), 'done'); assert.equal(one.problems.length, 1)
   appendFileSync(f, ev('task_started') + filler); assert.equal(state(read()), 'working')
   appendFileSync(f, ev('task_complete')); assert.equal(state(read()), 'done')
+  appendFileSync(f, ev('task_started')); utimesSync(f, past - 900, past - 900); assert.equal(state(read()), 'stalled'); assert.equal(state(codexReader(home, { runs: (id) => id === 'long' })()), 'working', 'silent, but its tests run')
   assert.deepEqual(codexReader(join(home, 'nobody'))(), { items: [], problems: [] })
 })
 test('git: an uncommitted file appears, then clears after a commit', async (t) => {

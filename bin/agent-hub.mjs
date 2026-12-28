@@ -10,6 +10,8 @@ import { parseArgs } from 'node:util'
 import { AGENTS, ago, cards, checkoutOf, count, data, folder, fresh, limits, places, same, sessions, until, writersIn } from '../hub/cards.mjs'
 import { clean, enlist, examine, isHost, prepare } from '../hub/computers.mjs'
 import { VERSION, agentHub as called, hubDir, isName, makeHub, namedHubs, settings, top } from '../hub/config.mjs'
+import { addAI, aisNow, modelsHere, removeAI } from '../collector/ais.mjs'
+import { findAgents } from '../collector/tasks.mjs'
 import { run } from '../collector/util.mjs'
 import { buildMac } from '../windows/app.mjs'
 import { EDITORS, findEditor, installIn, openIn } from '../windows/editor.mjs'
@@ -26,6 +28,14 @@ const HELP = `agent-hub ${VERSION}: see and run your coding agents on all your c
   agent-hub review [computer] <agent>         Have an agent look at the changes in this folder, or --in <project or folder>. "all" asks every agent
         --uncommitted  only what is not committed yet (without this: everything not merged)
         --wait      wait for the answers and print them. Ends with code 1 when changes are needed
+  agent-hub ai                                The AIs on this computer, and how to add one that is not standard
+  agent-hub ai add <name> --model <model> --server ollama|lmstudio|<address>
+                                              Add a model that runs on this computer or in your network. It works through Codex
+  agent-hub ai add <name> --edits="<words>" --reads="<words>" -- <command>
+                                              Add any program that takes a task and writes an answer. The words are what it is
+                                              started with to change files, and to only read. Give one or both
+        --prompt stdin|argument|file          how it gets the task (without this: stdin)
+  agent-hub ai remove <name>                  Take one out again
   agent-hub usage [--json]                    How much of each agent's plan is used, as the agent last wrote it down
   agent-hub add <ssh host> [--name <name>]    Check another computer and add it to the hub
         --at <folder>          where Agent Hub is on it, if it is not found
@@ -51,7 +61,7 @@ if (which >= 0) {
   if (!name || !isName(name)) { console.error('Use: agent-hub --hub <name>, with small letters, digits and "-"'); process.exit(1) }
   process.env.AGENT_HUB_NAME = name; delete process.env.AGENT_HUB_CONFIG; delete process.env.AGENT_HUB_PORT
 }
-const { values: opt, positionals: [cmd = 'open', ...rest] } = (() => { try { return parseArgs({ args: argv, allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, 'no-open': { type: 'boolean' }, in: { type: 'string' }, edit: { type: 'boolean' }, anyway: { type: 'boolean' }, wait: { type: 'boolean' }, uncommitted: { type: 'boolean' }, name: { type: 'string' }, at: { type: 'string' }, command: { type: 'string' } } }) } catch (e) { console.error(e.message); process.exit(1) } })()
+const { values: opt, positionals: [cmd = 'open', ...rest] } = (() => { try { return parseArgs({ args: argv, allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, 'no-open': { type: 'boolean' }, in: { type: 'string' }, edit: { type: 'boolean' }, anyway: { type: 'boolean' }, wait: { type: 'boolean' }, uncommitted: { type: 'boolean' }, name: { type: 'string' }, at: { type: 'string' }, command: { type: 'string' }, model: { type: 'string' }, server: { type: 'string' }, edits: { type: 'string' }, reads: { type: 'string' }, prompt: { type: 'string' } } }) } catch (e) { console.error(e.message); process.exit(1) } })()
 const { cfg, port, path: cfgPath, name: hubIs } = await (async () => {
   try {
     const name = process.env.AGENT_HUB_NAME
@@ -240,7 +250,8 @@ async function ended(machine, id) {
   }
 }
 async function runReview(m, word, cwd, opt) {
-  const agents = word.toLowerCase() === 'all' ? m.canStart : m.canStart.filter((a) => a.toLowerCase() === word.toLowerCase()), group = randomUUID(), begun = []
+  const reads = (a) => sessions(m, 'ai').find((x) => x.name === a)?.reads !== false
+  const agents = word.toLowerCase() === 'all' ? m.canStart.filter(reads) : m.canStart.filter((a) => a.toLowerCase() === word.toLowerCase()), group = randomUUID(), begun = []
   if (!agents.length) fail(`${clean(word)} cannot be started on ${clean(m.name)}. It has: ${m.canStart.map(clean).join(', ') || 'no agent the hub can start'}`)
   if (!m.reads.includes('usage')) fail(`${clean(m.name)} has an older Agent Hub, which cannot review. Update the folder there`)
   let bad = 0
@@ -315,6 +326,26 @@ async function add(host, opt) {
   say(`${name} was added. ${h ? 'The hub has restarted and is connecting to it.' : `Start the hub with: ${agentHub}`}`)
   if (!seen.report.canStart) say('It can be watched. To start tasks there too, set "allowStart": true in collector.json on it, then restart the hub')
 }
+/** Words as a terminal would split them: spaces between, quotes around what belongs together. */
+const split = (s) => [...s.matchAll(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g)].map(([w]) => w.replace(/"([^"]*)"|'([^']*)'/g, (_, a, b) => a ?? b))
+/** The AIs on this very computer: what they are, one more, or one less. */
+async function ai([what, name, ...command], opt) {
+  const home = homedir(), own = (() => { try { return JSON.parse(readFileSync(process.env.AGENT_HUB_COLLECTOR || join(top, 'collector.json'), 'utf8')).agents } catch { return undefined } })()
+  if (what === 'add') {
+    if (!name) fail(`Give it a name. See: ${agentHub} help`)
+    if (opt.model ? command.length || opt.edits !== undefined || opt.reads !== undefined || opt.prompt : opt.server || !command.length) fail(`Use --model with --server, or a command after "--". See: ${agentHub} help`)
+    try { await addAI(home, name, opt.model ? { model: opt.model, server: opt.server || 'ollama' } : { command, ...(opt.edits !== undefined ? { edit: split(opt.edits) } : {}), ...(opt.reads !== undefined ? { read: split(opt.reads) } : {}), ...(opt.prompt ? { prompt: opt.prompt } : {}) }) } catch (e) { fail(e.message) }
+    const found = Object.hasOwn(findAgents(home, own), name)
+    say(`${clean(name)} was added.${found ? '' : opt.model ? ' It works through Codex, which was not found here yet.' : ` Its command "${clean(command[0])}" was not found here yet.`} A hub that is running shows it within half a minute. Try it: ${agentHub} run "${clean(name)}" ${opt.model || opt.reads !== undefined ? '' : '--edit '}"Say hello"`); return
+  }
+  if (what === 'remove') { if (!name || command.length) fail(`Use: ${agentHub} ai remove <name>`); try { await removeAI(home, name) } catch (e) { fail(e.message) } say(`${clean(name)} was taken out`); return }
+  if (what) fail(`Use: ${agentHub} ai, ai add or ai remove. See: ${agentHub} help`)
+  const { items, models, problems } = aisNow(home, findAgents(home, own), await modelsHere()), wide = Math.max(...items.map((a) => a.name.length))
+  for (const a of items) say(`${a.name.padEnd(wide)}  ${a.state === 'ready' ? 'ready    ' : 'not found'}  ${clean(a.kind === 'model' ? `model: ${a.detail}` : a.state === 'ready' || !a.install ? a.detail : `how to install: ${a.install}`)}`)
+  for (const m of models) say(`\nFound here, not added: ${m.model}\n  ${agentHub} ai add ${JSON.stringify(m.model.split('/').pop())} --model ${m.model} --server ${m.server}`)
+  for (const p of problems) say(`!!  ${clean(p)}`)
+  say(`\nTo add any other AI that has a command, for one:\n  ${agentHub} ai add "My AI" --edits="run" --reads="run --read-only" -- my-ai`)
+}
 async function listHubs() {
   const all = [{ name: '', port: null }, ...namedHubs()], wide = Math.max(9, ...all.map((h) => h.name.length))
   for (const h of all) {
@@ -340,19 +371,20 @@ async function service(what) {
 
 try {
   // An option that does nothing here is refused, so that a misplaced one is noticed.
-  const takes = { open: ['no-open'], status: ['json'], run: ['in', 'edit', 'anyway', 'wait'], review: ['in', 'uncommitted', 'wait'], usage: ['json'], add: ['name', 'at', 'command'] }[cmd] || []
+  const takes = { open: ['no-open'], status: ['json'], run: ['in', 'edit', 'anyway', 'wait'], review: ['in', 'uncommitted', 'wait'], usage: ['json'], add: ['name', 'at', 'command'], ai: ['model', 'server', 'edits', 'reads', 'prompt'] }[cmd] || []
   if (opt.version) say(VERSION)
   else if (opt.help || cmd === 'help') say(HELP)
   else {
     for (const k of Object.keys(opt)) if (!takes.includes(k)) fail(`--${k} has no meaning for "agent-hub ${cmd}". See: agent-hub help`)
     const most = { run: 3, review: 2, add: 1, service: 1 }[cmd] ?? 0
-    if (rest.length > most && cmd !== 'run' && cmd !== 'review') fail(`Too many words. See: agent-hub help`)
+    if (rest.length > most && cmd !== 'run' && cmd !== 'review' && cmd !== 'ai') fail(`Too many words. See: agent-hub help`)
     if (cmd === 'open') await openHub(null, opt)
     else if (Object.hasOwn(WAYS, cmd)) await openHub(cmd, opt)
     else if (cmd === 'status') await status(opt)
     else if (cmd === 'run') await runTask(rest, opt)
     else if (cmd === 'review') await runTask(rest, opt, true)
     else if (cmd === 'usage') await usage(opt)
+    else if (cmd === 'ai') await ai(rest, opt)
     else if (cmd === 'add') await add(rest[0], opt)
     else if (cmd === 'doctor') await doctor()
     else if (cmd === 'quit') await quit()

@@ -3,12 +3,13 @@
 // It only reads, unless collector.json has "allowStart": true: then the hub may start, answer and stop tasks (tasks.mjs).
 //   node collect.mjs [--once | --doctor]     settings: collector.json beside package.json (see the README)
 // Messages: hello; data (a source's new reading, or its error); check (a source was read again and nothing changed); beat;
-// reply (to a request on stdin: { req, do: start | reply | stop | review | handoff | notes | tell | team | link | halt, ... }).
+// reply (to a request on stdin: { req, do: start | reply | stop | review | handoff | notes | tell | team | link | halt | addai | dropai, ... }).
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, platform, setPriority } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { activityReader, terminalReader } from './sources/activity.mjs'
 import { claude } from './sources/claude.mjs'
 import { codexReader } from './sources/codex.mjs'
 import { mistralReader } from './sources/mistral.mjs'
@@ -16,7 +17,8 @@ import { gitReader, inside } from './sources/git.mjs'
 import { docs } from './sources/docs.mjs'
 import { healthReader } from './sources/health.mjs'
 import { usageReader } from './sources/usage.mjs'
-import { AGENTS } from './agents/index.mjs'
+import { AGENTS, agentOf } from './agents/index.mjs'
+import { addAI, addedPrograms, aisNow, modelsHere, readAdded, removeAI } from './ais.mjs'
 import { inDesktop, leaveDesktop, overSsh } from './desktop.mjs'
 import { allNotes, notesFor, saveNotes, tellChats } from './notes.mjs'
 import { talk } from './talk.mjs'
@@ -52,17 +54,18 @@ const before = new Map(), told = new Map()
 async function check(source) { if (Date.now() - (told.get(source) || 0) < 3000) return; told.set(source, Date.now()); await write({ type: 'check', source }) }
 async function tick(source, read) {
   let msg
-  try { if (cfgError && !['claude', 'codex', 'mistral', 'tasks', 'health', 'usage'].includes(source)) throw new Error(cfgError); msg = { type: 'data', source, data: await read() } } catch (e) { msg = { type: 'data', source, error: String(e.message || e).slice(0, 240) } }
+  try { if (cfgError && !['claude', 'codex', 'mistral', 'tasks', 'health', 'usage', 'ai', 'others', 'activity'].includes(source)) throw new Error(cfgError); msg = { type: 'data', source, data: await read() } } catch (e) { msg = { type: 'data', source, error: String(e.message || e).slice(0, 240) } }
   const body = JSON.stringify(msg)
   if (before.get(source) === body) return check(source)
   before.set(source, body); told.set(source, Date.now())
   return write(msg)
 }
-const chats = { claude: null, codex: null, mistral: null } // each one's last reading
+const chats = { claude: null, codex: null, mistral: null, others: null } // each one's last reading
 const seen = (f) => [...new Set(Object.values(chats).flatMap((r) => r ? f(r) : []))]
 const chat = (name, read) => async () => (chats[name] = await read())
 const working = (r) => r.items.filter((s) => s.state === 'working').map((s) => s.cwd)
-const codex = codexReader(home), mistral = mistralReader(home)
+let commands = { at: 0, ids: new Set() } // the chats and tasks that have a command running, as last seen: source|id
+const codex = codexReader(home, { runs: (id) => Date.now() - commands.at < 60000 && commands.ids.has(`codex|${id}`) }), mistral = mistralReader(home)
 const git = gitReader(roots, { active: () => seen(working), gap: once ? 0 : 300 })
 /** The optional plug-in: a command that prints { queue, orders, lanes, blocked } as JSON. */
 async function work() {
@@ -79,7 +82,7 @@ let checkouts = [], projects = []
 const places = (r) => r.items.map((s) => s.cwd).filter(Boolean)
 /** A chat on the board with what was asked in it, for a handover: { agent, title, cwd, state, asked, last }. */
 async function chatOf(source, id) {
-  const item = Object.hasOwn(chats, String(source)) && chats[source]?.items.find((s) => s.id === id)
+  const item = source !== 'others' && Object.hasOwn(chats, String(source)) && chats[source]?.items.find((s) => s.id === id)
   return item ? { agent: item.agent, title: item.title, cwd: item.cwd, state: item.state, ...talk(home, source, item) } : null
 }
 const mayStart = cfg.allowStart === true, agents = mayStart ? findAgents(home, cfg.agents) : {}
@@ -94,6 +97,27 @@ const teamJobs = {
   link: ({ agent, options }) => link(home, String(agent), options === 'on', agents[agent]),
   halt: () => tasks.halt(() => nothingAllowed(home)),
 }
+/** The agents at work now, for what they have running: tasks, and chats that are not a task's own. A Codex chat counts as stalled once it is silent, so what it runs decides that. */
+function atWork() {
+  const mine = tasks.running(), own = new Set(tasks.list().items.map((t) => t.session))
+  return [...mine, ...['claude', 'codex', 'mistral', 'others'].flatMap((source) => (chats[source]?.items || []).filter((s) => (s.state === 'working' || (source === 'codex' && s.state === 'stalled' && Date.now() - s.at < 3 * 3600000)) && s.cwd && !own.has(s.id) && s.where !== 'exec').map((s) => ({ source, id: s.id, cwd: s.cwd, pid: s.pid || null, at: s.at })))]
+}
+const activity = activityReader(atWork), terminals = terminalReader({ own: () => tasks.running().map((t) => t.pid), more: () => addedPrograms(home) })
+let models = [] // on this computer, as last seen
+const hello = () => ({ type: 'hello', host: hostname(), platform: platform(), agents: [...new Set([...installed(), ...Object.keys(agents)])], canStart: mayStart ? Object.keys(agents) : null, limits: Object.fromEntries(jobs.map(([s, , l]) => [s, l])) })
+/** Looks again at which agents there are. When that changed, the hub is told, and gets every reading anew. */
+async function lookForAgents() {
+  if (!mayStart) return
+  const now = findAgents(home, cfg.agents), was = JSON.stringify(agents); if (JSON.stringify(now) === was) return
+  for (const k of Object.keys(agents)) delete agents[k]
+  Object.assign(agents, now); before.clear(); await write(hello())
+}
+async function ais() { models = await modelsHere(); if (!once) await lookForAgents(); return aisNow(home, mayStart ? agents : findAgents(home, cfg.agents), models) }
+const aiJobs = {
+  // Only a model that was found here can be added from a page. A program is added on the computer itself: agent-hub ai add.
+  addai: ({ agent, source, options }) => { if (!models.some((m) => m.server === source && m.model === options)) throw new Error('That model is not on this computer now'); if (!agents.Codex) throw new Error('Models on this computer work through Codex, which was not found here'); return addAI(home, agent, { server: source, model: options }) },
+  dropai: ({ agent }) => removeAI(home, agent),
+}
 const noted = (cwd) => { if (!projects.some((p) => p.path === cwd)) throw new Error('That is not a project the hub knows on this computer'); return cwd }
 function docsNow() {
   const inRepo = (p) => checkouts.some((c) => inside(p, c)), loose = seen(places).filter((p) => !inRepo(p) && existsSync(p))
@@ -103,8 +127,9 @@ const jobs = [
   ['tasks', 1000, 20000, () => tasks.list()], ['health', 10000, 60000, healthReader()],
   ['claude', 1500, 20000, chat('claude', () => claude(home))],
   ['codex', 3000, 30000, chat('codex', () => codex())], ['mistral', 3000, 30000, chat('mistral', () => mistral())],
+  ['others', 15000, 60000, chat('others', () => terminals())], ['activity', 5000, 60000, async () => { const r = await activity(); commands = { at: Date.now(), ids: new Set(r.items.filter((i) => i.kind && i.kind !== 'server').map((i) => `${i.source}|${i.id}`)) }; return r }],
   ['git', 10000, 900000, async () => { const r = await git(), had = projects.map((p) => p.path).join('\n'); checkouts = r.items.flatMap((x) => x.trees.filter((t) => !t.error).map((t) => t.path)); projects = r.items.map((x) => ({ name: x.name, path: x.repo, trees: x.trees.map((t) => t.path) })); if (!once && projects.map((p) => p.path).join('\n') !== had) { tick('notes', () => allNotes(projects)); tick('team', () => teamNow(home, projects, agents)) } return r }],
-  ['docs', 60000, 300000, docsNow], ['usage', 60000, 300000, usageReader(home)], ['notes', 10000, 60000, () => allNotes(projects)], ['team', 10000, 60000, () => teamNow(home, projects, agents)], ['work', 180000, 300000, work],
+  ['docs', 60000, 300000, docsNow], ['usage', 60000, 300000, usageReader(home)], ['notes', 10000, 60000, () => allNotes(projects)], ['team', 10000, 60000, () => teamNow(home, projects, agents)], ['ai', 15000, 120000, ais], ['work', 180000, 300000, work],
 ]
 /** What `agent-hub doctor` asks of each computer: { type, host, node, canStart, agents: [{ name, signedIn }], problems, notes }. */
 async function doctor() {
@@ -117,7 +142,7 @@ async function doctor() {
     try { if (Date.now() - statSync(lock).mtimeMs > 60000) problems.push(`A lock was left behind, so ${what}. Delete ${lock}`) } catch { /* none, as it should be */ }
   }
   // Only whether it worked is used: what these commands print names the account.
-  const signedIn = await Promise.all(Object.entries(found).map(async ([name, [cmd, ...first]]) => ({ name, signedIn: AGENTS[name].signedIn && (await run(cmd, [...first, ...AGENTS[name].signedIn], { timeout: 15000 })).ok })))
+  const signedIn = await Promise.all(Object.entries(found).map(async ([name, [cmd, ...first]]) => { const ask = agentOf(name, readAdded(home)[name]).signedIn; return { name, signedIn: ask && (await run(cmd, [...first, ...ask], { timeout: 15000 })).ok } }))
   const notes = installed().filter((n) => AGENTS[n] && !found[n]).map((n) => `${n} can be watched but not started: its command "${AGENTS[n].command}" was not found`)
   return { type: 'doctor', host: hostname(), node: process.versions.node, canStart: cfg.allowStart === true, agents: signedIn, problems, notes }
 }
@@ -137,16 +162,18 @@ async function request(m) {
     if (!mayStart && m.do !== 'halt') throw new Error('Starting tasks is off on this computer. Set "allowStart": true in its collector.json')
     if (Object.hasOwn(noteJobs, m.do)) await noteJobs[m.do](m)
     else if (Object.hasOwn(teamJobs, m.do)) await teamJobs[m.do](m)
+    else if (Object.hasOwn(aiJobs, m.do)) await aiJobs[m.do](m)
     else if (['start', 'reply', 'stop', 'review', 'handoff'].includes(m.do)) await tasks[m.do](m)
     else throw new Error('Unknown request')
   } catch (e) { error = String(e.message || e).slice(0, 240) }
   await write({ type: 'reply', req: m.req, error })
   if (error) return
+  if (Object.hasOwn(aiJobs, m.do)) { await tick('ai', ais); return }
   if (Object.hasOwn(noteJobs, m.do)) tick('notes', () => allNotes(projects)); else tick('tasks', () => tasks.list())
   if (Object.hasOwn(teamJobs, m.do)) tick('team', () => teamNow(home, projects, agents))
 }
 if (process.argv.includes('--doctor')) { await write((overSsh() && await doctorInDesktop()) || await doctor()); process.stdout.write('', () => process.exit(0)); await new Promise(() => {}) }
-await write({ type: 'hello', host: hostname(), platform: platform(), agents: installed(), canStart: mayStart ? Object.keys(agents) : null, limits: Object.fromEntries(jobs.map(([s, , l]) => [s, l])) })
+await write(hello())
 if (once) { for (const [s, , , f] of jobs) await tick(s, f); process.stdout.write('', () => end()) } else {
   let waiting = ''
   process.stdin.setEncoding('utf8').on('end', () => end()).on('error', () => end()).on('data', (d) => {

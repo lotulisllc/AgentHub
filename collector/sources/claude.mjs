@@ -85,7 +85,7 @@ export async function claude(home, { starts = processStarts, now = Date.now() } 
     if (busy && path && now - touched > 300000) touched = Math.max(touched, helpersAt(path))
     const at = Math.max(touched, s.statusUpdatedAt || 0) || s.startedAt || 0
     const state = act.asks || s.status === 'waiting' ? 'needs you' : busy ? (!start && now - at > UNPROVEN ? 'unknown' : 'working') : s.status === 'idle' ? act.failed || 'idle' : 'unknown'
-    items.push({ agent: 'Claude', id: s.sessionId, title: String(s.name || 'Untitled'), cwd: String(s.cwd || ''), state,
+    items.push({ agent: 'Claude', id: s.sessionId, pid: s.pid, title: String(s.name || 'Untitled'), cwd: String(s.cwd || ''), state,
       where: s.entrypoint === 'claude-vscode' ? 'VS Code' : String(s.entrypoint || s.kind || ''), now: state === 'working' ? act.tool : null, last: act.last, at, reads: act.reads, repeats: state === 'working' ? act.repeats : 0 })
   }
   const open = new Set(items.map((i) => i.id))

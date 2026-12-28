@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createWriteStream, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { homedir } from 'node:os'
-import { AGENTS } from './agents/index.mjs'
+import { agentOf } from './agents/index.mjs'
 import { leaveDesktop } from './desktop.mjs'
 import { argsFor, turnAfter } from './turns.mjs'
 import { processStarts } from './util.mjs'
@@ -34,7 +34,9 @@ let input; try { input = readFileSync(file(`input-${process.argv[3]}.txt`), 'utf
 const self = { pid: process.pid, start: win ? Math.round(Date.now() - process.uptime() * 1000) : (await processStarts([process.pid])).get(process.pid) || null }
 if (!mine()) await leave()
 save('who.json', { runner: self })
-const child = spawn(cmd, [...first, ...argsFor({ agent: task.agent, mode: task.mode, session: run.session, resume: run.resume })], { cwd: task.cwd, env, detached: !win, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }), born = Date.now()
+const how = agentOf(task.agent, task.how), asFile = file(`input-${process.argv[3]}.txt`), last = how.prompt === 'argument' ? [/^\s*-/.test(input) ? `Task: ${input}` : input] : how.plain && how.prompt === 'file' ? [asFile] : []
+if (how.prompt === 'file' && !existsSync(asFile)) writeFileSync(asFile, input, { mode: 0o600 })
+const child = spawn(cmd, [...first, ...argsFor({ agent: task.agent, how: task.how, mode: task.mode, session: run.session, resume: run.resume, file: asFile }), ...last], { cwd: task.cwd, env, detached: !win, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }), born = Date.now()
 const kill = (name) => { if (win) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }); else try { process.kill(-child.pid, name) } catch { /* gone */ } }
 const MAX_LOG = 100 * 1024 * 1024, MAX_LINE = 16 * 1024 * 1024
 const log = createWriteStream(file('log.jsonl'), { flags: 'a', mode: 0o600 })
@@ -53,7 +55,7 @@ if (child.pid) processStarts([child.pid]).then((at) => {
   if (over) return
   if (!mine()) { kill('SIGKILL'); over = true; leave(); return }
   save('who.json', { runner: self, agent: { pid: child.pid, start: win ? born : at.get(child.pid) || null } })
-  child.stdin.end(input)
+  child.stdin.end(how.prompt === 'argument' || how.prompt === 'file' ? '' : input)
 }).catch((e) => { kill('SIGKILL'); end('failed', `The task could not be written down: ${e.message}`) })
 child.stderr.on('data', (d) => { note(d, child.stderr); err = (err + d).slice(-1500) })
 let parts = [], size = 0
@@ -61,7 +63,7 @@ child.stdout.on('data', (d) => {
   note(d, child.stdout)
   let from = 0, at
   while ((at = d.indexOf(10, from)) >= 0) {
-    if (size <= MAX_LINE) { parts.push(d.subarray(from, at)); const next = turnAfter(turn, task.agent, Buffer.concat(parts).toString('utf8')); if (next !== turn) { const named = next.session !== turn.session; turn = next; dirty = true; if (named && !over) put({}) } }
+    if (size <= MAX_LINE) { parts.push(d.subarray(from, at)); const next = turnAfter(turn, task.agent, Buffer.concat(parts).toString('utf8'), task.how); if (next !== turn) { const named = next.session !== turn.session; turn = next; dirty = true; if (named && !over) put({}) } }
     parts = []; size = 0; from = at + 1
   }
   size += d.length - from
@@ -89,7 +91,8 @@ function end(state, error) {
 }
 child.on('error', (e) => end('failed', `${task.agent} could not be started: ${e.message}`))
 child.on('close', (code) => {
+  if (how.plain && size && size <= MAX_LINE) turn = turnAfter(turn, task.agent, Buffer.concat(parts).toString('utf8'), task.how) // the last line may have no end
   if (stopped) end('stopped', null)
-  else if (turn.failed || !(turn.ended || AGENTS[task.agent].exitSays) || code !== 0) end('failed', turn.failed || err.trim().split('\n').pop()?.slice(0, 300) || `${task.agent} ended before it finished (code ${code})`)
+  else if (turn.failed || !(turn.ended || how.exitSays) || code !== 0) end('failed', how.why?.(`${turn.failed || ''}\n${err}`) || turn.failed || err.replace(/\u001b\[[0-9;]*m/g, '').trim().split('\n').pop()?.slice(0, 300) || `${task.agent} ended before it finished (code ${code})`)
   else end('done', null)
 })

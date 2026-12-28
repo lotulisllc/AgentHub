@@ -1,0 +1,11 @@
+# What Gemini may never do in a task that only reads, whatever the person's own rules allow.
+[[rule]]
+toolName = ["write_file", "replace", "run_shell_command", "enter_plan_mode", "exit_plan_mode", "save_memory", "invoke_agent"]
+decision = "deny"
+priority = 999
+
+[[rule]]
+toolName = "*"
+mcpName = "*"
+decision = "deny"
+priority = 999

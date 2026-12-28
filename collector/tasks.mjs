@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto'
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { AGENTS } from './agents/index.mjs'
+import { AGENTS, agentOf, can } from './agents/index.mjs'
+import { readAdded, sameWay, withAdded } from './ais.mjs'
 import { handoffBrief, leftOut, reviewBrief, reviewTitle, verdictOf } from './brief.mjs'
 import { changesOf, standOf } from './changes.mjs'
 import { inDesktop, overSsh } from './desktop.mjs'
@@ -28,10 +29,10 @@ export function findAgents(home, own = {}) {
   const out = {}
   for (const a of Object.values(AGENTS)) {
     if (own[a.name]) { out[a.name] = [own[a.name]].flat().map(String); continue }
-    const found = [...paths.map((p) => join(p, a.command + exe)), ...inside(a.extension, (d) => a.inExtension(d, exe))].find(runs)
+    const found = [...[...paths, ...(a.places?.(home) || [])].map((p) => join(p, a.command + exe)), ...(a.extension ? inside(a.extension, (d) => a.inExtension(d, exe)) : [])].find(runs)
     if (found) out[a.name] = [found]
   }
-  return out
+  return withAdded(home, out, (name) => /[\\/]/.test(name) ? (runs(name) ? name : null) : paths.map((p) => join(p, name + exe)).find(runs))
 }
 const PER_HOUR = 12 // pieces of work that chats may hand out on one computer, so that agents cannot keep each other going without end
 export function taskList(home, { agents = {}, knows = () => false, checkout = (p) => p, limit = 3, chat = () => null, notes = async () => '' } = {}) {
@@ -137,16 +138,19 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     const all = [...(task.before || []), ...run.turns.flatMap((t, i) => [i === 0 && task.ask ? task.ask : t.prompt, ...(i < run.turns.length - 1 && t.answer ? [`[${task.agent} answered:]\n${t.answer}`] : [])])]
     return all.length > 12 ? [all[0], `[${all.length - 12} between these are left out]`, ...all.slice(-11)] : all
   }
-  /** Refuses what may not start here. */
-  function may({ id, agent, cwd }) {
+  /** Refuses what may not start here, and gives how it is started: its command, and what was said when it was added. */
+  function may({ id, agent, cwd, mode }) {
     if (!ID.test(id || '')) throw new Error('The task has no proper id')
     if (!Object.hasOwn(agents, String(agent))) throw new Error(`${agent} cannot be started on this computer`)
+    const how = readAdded(home)[agent], a = agentOf(agent, how); if (!a || !sameWay(agents, agent, how)) throw new Error(`${agent} was added or taken out just now. Try again in a moment`)
+    const it = can(a); if (mode === 'read' && !it.read) throw new Error(`${agent} cannot be held to reading only: nothing was given for that when it was added`); if (mode === 'edit' && !it.edit) throw new Error(`${agent} was added for reading only`)
     if (typeof cwd !== 'string' || !knows(cwd)) throw new Error('That folder is not one the hub knows on this computer')
     if (!statSync(cwd).isDirectory()) throw new Error('That is not a folder')
+    return { command: agents[agent], how, takesId: a.takesId }
   }
   /** Makes a task and starts its first turn. Only inside `alone`. `input` is what the agent is told when that is more than `prompt`, which the page shows. */
   async function begin({ id, agent, cwd, mode, prompt, anyway, input, title, from, ask, before }) {
-    text(prompt); may({ id, agent, cwd })
+    text(prompt); const { command, how, takesId } = may({ id, agent, cwd, mode }) // one look, so that a command never gets another one's words
     if (mode !== 'read' && mode !== 'edit') throw new Error('Choose what the agent may do')
     await alonein({ id, mode, cwd, anyway })
     await room(id)
@@ -156,8 +160,8 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     try { mkdirSync(dir, { mode: 0o700 }) } catch (e) { if (e.code === 'EEXIST') throw new Error('That task was already started'); throw e }
     const turn = randomUUID()
     if (input || kept) writeFileSync(join(dir, `input-${turn}.txt`), [input || prompt, kept].filter(Boolean).join('\n\n'), { mode: 0o600 })
-    save(join(dir, 'task.json'), { id, agent, cwd, mode, title: title || short(prompt, 80), from: from || null, ask, before, notes: !!kept, command: agents[agent], createdAt: Date.now() })
-    save(join(dir, 'run.json'), { state: 'working', turn, session: AGENTS[agent].takesId ? id : null, turns: [{ prompt }], startedAt: Date.now() })
+    save(join(dir, 'task.json'), { id, agent, cwd, mode, title: title || short(prompt, 80), from: from || null, ask, before, notes: !!kept, command, how, createdAt: Date.now() })
+    save(join(dir, 'run.json'), { state: 'working', turn, session: takesId ? id : null, turns: [{ prompt }], startedAt: Date.now() })
     await launch(dir, turn)
   }
   /** Starts the next turn of a task that stands still. Only inside `alone`. */
@@ -168,12 +172,15 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     if (!t.session) throw new Error('This task ended before it began, so it cannot go on. Start a new one')
     await room(id)
     const { run, task } = cache.get(id)
+    const how = readAdded(home)[task.agent], here = Object.hasOwn(agents, task.agent)
+    if (task.how && ((how && JSON.stringify(how) !== JSON.stringify(task.how)) || (here && !sameWay(agents, task.agent, task.how)))) throw new Error(`${task.agent} was added anew in another way since, so this task cannot go on with it. Start a new one, or hand it over`)
     await alonein({ id, mode: task.mode, cwd: task.cwd, anyway }) // the one that took its work over, for one
     if (t.state === 'stalled') await endOld(dir)
-    if (Object.hasOwn(agents, task.agent)) save(join(dir, 'task.json'), { ...task, command: agents[task.agent] }) // the extension may have been updated since
+    if (here) save(join(dir, 'task.json'), { ...task, command: agents[task.agent] }) // the extension may have been updated since
     rmSync(join(dir, 'stop'), { force: true })
     const turn = randomUUID()
-    if (input) writeFileSync(join(dir, `input-${turn}.txt`), input, { mode: 0o600 })
+    const whole = agentOf(task.agent, task.how)?.forgets ? [`This is what was said before in this task:\n\n${[...story({ task, run }), run.turns.at(-1).answer].filter(Boolean).map((x) => x.slice(0, 8000)).join('\n\n')}`, `Now:\n\n${input || prompt}`].join('\n\n') : input
+    if (whole) writeFileSync(join(dir, `input-${turn}.txt`), whole, { mode: 0o600 })
     save(join(dir, 'run.json'), { state: 'working', turn, session: run.session, resume: true, turns: [...run.turns, { prompt }].slice(-TURNS), startedAt: Date.now() })
     cache.delete(id); await launch(dir, turn)
   }
@@ -205,7 +212,7 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     async review({ id, agent, cwd, scope, prompt = '', group }) {
       if (prompt.length > 4000) throw new Error('That text is too long')
       if (scope !== 'uncommitted' && scope !== 'all') throw new Error('Choose what to review')
-      may({ id, agent, cwd })
+      may({ id, agent, cwd, mode: 'read' })
       const c = await captured(cwd, scope, group)
       if (!c.files.length) throw new Error(c.left.length ? `Nothing there can be passed on. ${short(leftOut(c), 150)}` : `There is nothing to review: no changes compared with ${c.base}`)
       const shown = [reviewTitle(c), prompt.trim() && `Look most of all at: ${prompt.trim()}`, leftOut(c)].filter(Boolean).join('\n\n')
@@ -218,7 +225,7 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
       if (!was) throw new Error('That session is no longer on this computer\'s board')
       if (task && was.state === 'working') throw new Error('It is still working. Stop it first, or wait')
       if (!task && was.state === 'working' && mode === 'edit' && anyway !== 'yes') throw new Error(`${was.agent} still counts as working there. Stop it in its own window first, then start again if you still want to`)
-      may({ id, agent, cwd: was.cwd })
+      may({ id, agent, cwd: was.cwd, mode })
       const stand = await standOf(was.cwd)
       await alone(async () => {
         if (task) { // it may have changed since: only one that stands still is taken over, and nothing of it stays behind
@@ -232,6 +239,8 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
       })
     },
     reply: ({ id, prompt, anyway }) => alone(() => goOn({ id, prompt, anyway })),
+    /** The tasks at work, with the process of each one's agent: [{ source, id, cwd, pid, at }]. */
+    running: () => list().items.filter((t) => t.state === 'working').flatMap((t) => { let who; try { who = parse(readFileSync(join(root, t.id, 'who.json'), 'utf8')) } catch { /* it has only just begun */ } return Number.isInteger(who?.agent?.pid) ? [{ source: 'tasks', id: t.id, cwd: t.cwd, pid: who.agent.pid, at: t.at }] : [] }),
     find: (id) => { try { return known(id) } catch { return null } },
     /**
      * Work that a chat hands out. by: { source, agent, id } of that chat. `allowed` gives what the project allows, asked

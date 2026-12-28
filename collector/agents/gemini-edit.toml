@@ -1,0 +1,5 @@
+# Leaving plan mode without a window would let Gemini do everything unasked, so it cannot go there.
+[[rule]]
+toolName = ["enter_plan_mode", "exit_plan_mode"]
+decision = "deny"
+priority = 999

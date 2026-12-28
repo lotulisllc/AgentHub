@@ -17,7 +17,7 @@ let net = null // what is on the network, and which hub this is
 const M = new Map(), $ = (id) => document.getElementById(id)
 const COLS = [['needs', 'Needs you'], ['queue', 'Queued'], ['work', 'Working'], ['idle', 'Idle sessions'], ['git', 'To commit or merge', 'Compared with the last fetch on that computer'], ['done', 'Done, last day']]
 const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Usage', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Notes', 'Teamwork', 'Docs']
-const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad', 'disk full': 'bad', connected: 'go', 'remote login is on': 'go', 'needs setup': 'ask', ready: 'go', 'changes needed': 'ask', 'nearly used up': 'ask', 'used up': 'bad' }
+const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', 'no progress': 'bad', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad', 'disk full': 'bad', connected: 'go', 'remote login is on': 'go', 'needs setup': 'ask', ready: 'go', 'changes needed': 'ask', 'nearly used up': 'ask', 'used up': 'bad' }
 const pick = { machine: null, type: null }
 const slug = (v) => v.toLowerCase().replace(/ /g, '-'), viewNow = () => VIEWS.find((v) => slug(v) === section()) || (net && !M.size ? 'Computers' : 'Tasks')
 const el = (t, c, ...k) => { const e = document.createElement(t); if (c) e.className = c; e.append(...k.filter((x) => x != null && x !== '')); return e }
@@ -106,7 +106,7 @@ function fillPanel(list) {
   if (now) shown.card = now
   if (c.work) {
     const w = c.work, m = machines().find((x) => x.id === w.machine), busy = t ? t.state === 'working' : c.state === 'working'
-    shown.look.hidden = !helps(m) || busy || w.review || !now || !toReview(m, w.cwd); shown.hand.hidden = !helps(m) || busy || w.source === 'git' || !now
+    shown.look.hidden = !helps(m) || busy || w.review || !now || !toReview(m, w.cwd); shown.hand.hidden = !helps(m) || busy || w.source === 'git' || w.source === 'others' || !now
   }
   const also = siblings(t)
   refill(shown.detail, [c.state, c.off, c.machine, c.subs, t, !now, also.map((x) => [x.agent, x.state, x.verdict])], () => [
@@ -117,6 +117,7 @@ function fillPanel(list) {
       : [...c.subs.map((x) => el('p', '', x)), el('p', 'dim', c.state === 'same folder' ? HELP.clash : HELP[c.type] || '')])])
   if (t) { const w = t.state === 'working'; shown.acts.querySelector('.when-idle').hidden = w; shown.acts.querySelector('.when-working').hidden = !w && t.state !== 'stalled' }
 }
+const aiOf = (m, name) => m && data(m, 'ai')?.items.find((a) => a.name === name)
 /** An agent's name in a list, with how much of its plan is used when that is known. */
 const agentOption = (m, a) => { const l = m && tightest(m, a), o = el('option', '', l ? `${a} (${l.used}% of its ${l.name} used)` : a); o.value = a; return o }
 $('new').onclick = () => openStart()
@@ -136,7 +137,9 @@ function openStart(from) {
   }
   const who = el('select'), note = el('p', 'dim'), warn = el('p', 'ask'), say = el('div', 'msg'); say.setAttribute('role', 'status')
   const target = () => { if (from) return { m: M.get(from.machine), cwd: from.cwd }; const [id, cwd] = where.value ? JSON.parse(where.value) : []; return { m: M.get(id), cwd } }
-  const agentsFor = () => { const list = target().m?.canStart || [...new Set(able.flatMap((m) => m.canStart))], old = who.value; who.replaceChildren(...list.map((a) => agentOption(target().m, a))); if (list.includes(old)) who.value = old }
+  /** Whether an AI can do what is asked: one that was added may be only for reading, or not hold to it. */
+  const fits = (a) => { const it = aiOf(target().m || able.find((m) => m.canStart.includes(a)), a); return !it || (mode() === 'read' ? it.reads : it.writes) !== false }
+  const agentsFor = () => { const list = (target().m?.canStart || [...new Set(able.flatMap((m) => m.canStart))]).filter(fits), old = who.value; who.replaceChildren(...list.map((a) => agentOption(target().m, a))); if (list.includes(old)) who.value = old; start.disabled = !list.length }
   const radio = (v, label, on) => { const r = el('input'); r.type = 'radio'; r.name = 'mode'; r.value = v; r.checked = on; return el('label', '', r, ` ${label}`) }
   const modes = el('fieldset', '', el('legend', '', 'What it may do'), radio('read', 'Only read', !from || (from.mode === 'read' && !from.review)), radio('edit', 'Change files in that folder', !!from && (from.mode !== 'read' || from.review)))
   const mode = () => modes.querySelector('input:checked').value
@@ -152,7 +155,8 @@ function openStart(from) {
   }
   function explain() {
     note.textContent = mode() === 'read' ? 'It can look at files and answer. It cannot change any.'
-      : who.value === 'Mistral' ? 'It can change files in that folder. Commands and anything outside it are refused, unless your Vibe settings already allow them.' : who.value === 'Codex' ? 'It can change files and run commands in that folder, and write in the system\'s temporary folders. It has no network access and cannot ask you first.' : 'It can change files without asking. Anything else it would ask about is refused, unless your Claude settings already allow it.'
+      : aiOf(target().m || able.find((m) => m.canStart.includes(who.value)), who.value)?.edits || 'It can change files in that folder.'
+    if (!who.options.length) note.textContent = `No AI there can ${mode() === 'read' ? 'be held to only reading' : 'change files'}.`
   }
   let id = newId() // the same id until it has started: pressing twice cannot start two
   const start = button('Start', async () => {
@@ -163,8 +167,8 @@ function openStart(from) {
     if (await act({ ...(from ? { do: 'handoff', source: from.source, from: from.id } : { do: 'start', cwd }), machine: m.id, id, agent: who.value, mode: mode(), prompt: what.value, anyway: now ? 'yes' : undefined }, say, start)) { id = newId(); if (panels !== mine || !$('panel').open) return; goTo('tasks'); pick.type = pick.machine = null; $('panel').close(); draw() }
   }, 'go-btn')
   const changed = () => { explain(); seen = clash() }
-  where.onchange = () => { agentsFor(); changed() }; who.onchange = explain; for (const r of modes.querySelectorAll('input')) r.onchange = changed
-  agentsFor(); if (from) who.value = suggested(target().m, from.review ? [] : [from.agent]) || who.value
+  where.onchange = () => { agentsFor(); changed() }; who.onchange = explain; for (const r of modes.querySelectorAll('input')) r.onchange = where.onchange
+  agentsFor(); if (from && target().m) who.value = suggested({ ...target().m, canStart: target().m.canStart.filter(fits) }, from.review ? [] : [from.agent]) || who.value
   changed()
   const gets = from && el('p', 'dim', `It gets what you asked ${from.agent}, the last answer, and which files changed, along with this text. All of that goes to the service of the agent you choose.${from.source === 'tasks' ? '' : ` ${from.agent}'s own window stays open; do not go on in it at the same time.`}`)
   panel(from ? `${from.review ? 'Have it fixed' : 'Hand over'}: ${from.title}` : 'New task', from && el('p', '', `${folder(from.cwd)} on ${M.get(from.machine)?.name || from.machine}`), ...field('What should be done', what), ...(from ? [] : field('Folder', where)), ...field('Agent', who), gets, modes, note, warn, el('div', 'acts', start), say); what.focus()
@@ -174,8 +178,8 @@ function openStart(from) {
 function openReview(w) {
   const m = M.get(w.machine), has = m && toReview(m, w.cwd); if (!has) return
   const pickBox = (type, name, v, label, on) => { const r = el('input'); r.type = type; r.name = name; r.value = v; r.checked = on; return el('label', '', r, ` ${label}`) }
-  const by = [w.agent, ...workers(m, w.cwd)], first = suggested(m, by)
-  const who = el('fieldset', '', el('legend', '', 'Who should review'), ...m.canStart.map((a) => pickBox('checkbox', 'who', a, `${agentOption(m, a).textContent}${by.includes(a) ? ', which worked on this' : ''}`, a === first)))
+  const by = [w.agent, ...workers(m, w.cwd)], first = suggested({ ...m, canStart: m.canStart.filter((a) => aiOf(m, a)?.reads !== false) }, by)
+  const who = el('fieldset', '', el('legend', '', 'Who should review'), ...m.canStart.filter((a) => aiOf(m, a)?.reads !== false).map((a) => pickBox('checkbox', 'who', a, `${agentOption(m, a).textContent}${by.includes(a) ? ', which worked on this' : ''}`, a === first)))
   const scope = el('fieldset', '', el('legend', '', 'What to review'), pickBox('radio', 'scope', 'uncommitted', `What is not committed (${count(has.changed, 'file', 'files')})`, !!has.changed), pickBox('radio', 'scope', 'all', 'Everything not merged yet, commits too', !has.changed))
   scope.querySelector('input').disabled = !has.changed
   const ask = el('textarea'), say = el('div', 'msg'), warn = el('p', 'ask'), group = newId(), ids = new Map(); ask.rows = 3; ask.maxLength = 4000; say.setAttribute('role', 'status'); warn.setAttribute('role', 'status')
@@ -224,6 +228,7 @@ function openNotes(machine, path) {
 
 // Chats that hand out work to other agents.
 const ALLOW = [['off', 'Nothing'], ['read', 'Work that only reads'], ['edit', 'Work that may change files']], LINK = { on: 'Connected', old: 'Connected to another copy of Agent Hub', off: 'Not connected' }
+const SERVER = { ollama: 'Ollama', lmstudio: 'LM Studio' }
 let teamSaid = null // what the last press on this page came to: [tone, text]
 async function teamAsk(body, control, done) {
   teamSaid = ['dim', 'One moment']; if (control) control.disabled = true; draw()
@@ -364,11 +369,19 @@ function projects(all) {
   return [...P.values()].sort((a, b) => b.at - a.at)
 }
 const PAGES = {
-  Agents: (all) => all.flatMap((m) => {
-    const list = sess(m), open = list.filter((s) => !s.over).sort((a, b) => b.at - a.at)
-    return [el('h3', '', m.name), old(m, ...AGENTS), table(['Agent', 'Working', 'Open', 'The hub may start it'], m.agents.map((a) => [a, list.filter((s) => s.agent === a && s.state === 'working').length, open.filter((s) => s.agent === a).length, m.canStart?.includes(a) ? 'Yes' : 'No']), [1, 2]),
-      el('h3', '', `Open sessions on ${m.name}`), open.length ? table(['Session', 'Agent', 'State', 'Last active'], open.map((s) => [s.title, s.agent, toned(s.state), ago(s.at)])) : el('div', 'dim', 'None')]
-  }),
+  Agents: (all) => [el('div', 'dim', 'Every AI that can work for you, on each computer. Standard ones are found by themselves once they are installed. You can add models that run on your own computer, and any other AI that has a command.'), teamSaid ? el('div', teamSaid[0], teamSaid[1]) : '', ...all.filter((m) => !m.off).flatMap((m) => {
+    const list = sess(m), open = list.filter((s) => !s.over).sort((a, b) => b.at - a.at), ai = data(m, 'ai'), may = !!(m.online && m.canStart && fresh(m, 'ai')), n = (name, of) => of.filter((s) => s.agent === name).length || ''
+    const link = (a) => { const x = el('a', '', 'How to install'); x.href = a.install; x.target = '_blank'; x.rel = 'noopener noreferrer'; return x }
+    const drop = (a) => { const b = button('Take out', () => teamAsk({ do: 'dropai', machine: m.id, agent: a.name }, b, `${a.name} was taken out. The model or program itself is still on ${m.name}`)); b.disabled = !may; return b }
+    const plus = (x) => { const taken = (ai?.items || []).map((a) => a.name.toLowerCase()), base = x.model.split('/').pop().slice(0, 30), name = taken.includes(base.toLowerCase()) ? `${base} ${x.server}` : base, b = button('Add', () => teamAsk({ do: 'addai', machine: m.id, agent: name, source: x.server, options: x.model }, b, `${name} was added. You can give it work now`)); b.disabled = !may; return b }
+    const rows = ai ? ai.items.map((a) => [a.name, a.kind === 'model' ? `Model on this computer: ${a.detail}` : a.kind === 'program' ? `Added: ${a.detail}` : '', el('span', a.state === 'ready' ? 'go' : 'dim', a.state !== 'ready' ? a.kind === 'model' ? 'Needs Codex' : 'Not found' : m.canStart ? a.writes ? 'Ready' : 'Ready, only reads' : 'Found'), n(a.name, list.filter((s) => s.state === 'working')), n(a.name, open), a.kind !== 'standard' ? drop(a) : a.state !== 'ready' && a.install ? link(a) : ''])
+      : m.agents.map((a) => [a, '', el('span', m.canStart?.includes(a) ? 'go' : 'dim', m.canStart?.includes(a) ? 'Ready' : 'Found'), n(a, list.filter((s) => s.state === 'working')), n(a, open), ''])
+    return [el('h3', all.length > 1 ? 'big' : '', m.name), ...unread(m, 'ai'), old(m, ...AGENTS), table(['AI', '', 'State', 'Working', 'Open', ''], rows, [3, 4]),
+      ...(m.online && !m.canStart ? [el('div', 'ask', 'To give them work from here, set "allowStart": true in collector.json on that computer, then restart the hub.')] : []),
+      ...(ai ? [el('h3', '', 'Models on this computer'), ai.models.length ? table(['Model', 'In', ''], ai.models.map((x) => [x.model, SERVER[x.server] || x.server, plus(x)])) : el('div', 'dim', ai.items.some((a) => a.kind === 'model') ? 'No others were found' : 'None were found. When Ollama or LM Studio runs there, its models show here.'),
+        el('div', 'dim', 'Any other AI with a command is added in a terminal on that computer. "agent-hub ai" says how.')] : []),
+      el('h3', '', 'Open sessions'), open.length ? table(['Session', 'Agent', 'State', 'Last active'], open.map((s) => [s.title, s.agent, toned(s.state), ago(s.at)])) : el('div', 'dim', 'None')]
+  })],
   Usage: (all) => {
     const big = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${Math.round(n / 1e3)} K` : String(n)
     const bar = (n) => { const f = el('div', `fill${n >= 90 ? ' full' : ''}`), t = el('div', 'track wide', f); f.style.width = `${Math.min(100, Math.max(n, 1))}%`; return t }
@@ -434,7 +447,7 @@ function draw() {
     for (const [id] of STATIONS) { const mine = list.filter((c) => c.col === id), { n: total, box } = bays.get(id); total.textContent = mine.length; sync(box, [...mine.map(stationItem), ...(mine.length ? [] : [noteItem(!net ? 'Connecting' : id === 'found' ? net.busy ? 'Looking' : 'No other computers were found' : id === 'on' ? 'None yet. Choose one under Found' : 'None')])]) }
   } else {
     // These have buttons, so they are drawn again only when they say something else: a press or the focus is not lost.
-    const y = $('page').scrollTop, of = { Notes: ['notes', 'git'], Teamwork: ['team', 'git', 'tasks'] }[view], sig = of ? [view, Math.floor(Date.now() / 60000), teamSaid, teamTry, stopSure, all.map((m) => [m.id, m.name, m.online, m.off, m.reads, m.canStart, of.map((s) => [s === 'git' ? 0 : s === 'tasks' ? sessions(m, s).filter((t) => t.from?.kind === 'asked').map((t) => [t.id, t.state, t.title]) : data(m, s), m.sources[s]?.error, fresh(m, s)])])] : [view, Math.random()]
+    const y = $('page').scrollTop, of = { Notes: ['notes', 'git'], Teamwork: ['team', 'git', 'tasks'], Agents: ['ai'] }[view], sig = of ? [view, Math.floor(Date.now() / 60000), teamSaid, teamTry, stopSure, view === 'Agents' && all.map((m) => sess(m).map((s) => [s.id, s.agent, s.title, s.state, ago(s.at)])), all.map((m) => [m.id, m.name, m.online, m.off, m.reads, m.canStart, of.map((s) => [s === 'git' ? 0 : s === 'tasks' ? sessions(m, s).filter((t) => t.from?.kind === 'asked').map((t) => [t.id, t.state, t.title]) : data(m, s), m.sources[s]?.error, fresh(m, s)])])] : [view, Math.random()]
     const at = [...$('page').querySelectorAll('button,select')].indexOf(document.activeElement)
     refill($('page'), sig, () => [el('h2', '', view), ...PAGES[view](all)]); $('page').scrollTop = y; if (at >= 0 && !$('page').contains(document.activeElement)) $('page').querySelectorAll('button,select')[at]?.focus()
   }

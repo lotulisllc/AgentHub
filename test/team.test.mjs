@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { TOOLS, chatOf, team } from '../collector/mcp.mjs'
+import { TOOLS, chatOf, team, terminals } from '../collector/mcp.mjs'
 import { addNote, saveNotes } from '../collector/notes.mjs'
 import { claude } from '../collector/sources/claude.mjs'
 import { codexReader } from '../collector/sources/codex.mjs'
@@ -65,6 +65,10 @@ test('work that was handed out or started here hands out none, and a caller that
   for (const [n, o] of [['claude-code', { id: null }], ['codex-mcp-client', { id: null }], ['something-else', {}]]) assert.match((await (await s.chat(n, o))('hand_out_work', { folder: s.repo, work: 'more' })).text, /does not say which chat/)
   const reader = await s.chat('codex-mcp-client', { meta: { threadId: OTHER, 'x-codex-turn-metadata': { sandbox_mode: 'read-only', workspaces: { [s.repo]: {} } } } }); assert.match((await reader('hand_out_work', { folder: s.repo, work: 'x', may_change_files: true })).text, /This chat can only read/); assert.match((await reader('add_note', { folder: s.repo, text: 'x', about: 'rule' })).text, /can only read/)
   assert.match((await reader('hand_out_work', { folder: s.repo, work: 'x', go_on_with: id })).text, /can only read|did not hand out/); assert.match((await reader('stop_work', { folder: s.repo, id })).text, /did not hand out/); assert.equal(s.list.list().items.length, 2)
+})
+test('an AI in a terminal counts: chats see it, and no work that changes files starts beside it', { skip: win }, async (t) => {
+  const s = setup(t); s.allow('edit'); let cpu = 5; const none = async () => ({ items: [] }), seen = terminals(s.home, { wait: 5, ps: async () => [{ pid: 70, parent: 1, age: 500, cpu: cpu += 2, line: '/b/grok' }], look: async () => new Map([[70, { cwd: s.repo, files: [] }]]) })
+  const here = team(s.home, { allowStart: true }, { agents: { Claude: ['none'] }, readers: [none, none, none, seen] }), chat = { source: 'claude', agent: 'Claude', id: OTHER, reads: false, at: [s.repo] }; assert.match(await here('who_is_working', { folder: s.repo }, chat), /- Grok, working: Grok in /); await assert.rejects(here('hand_out_work', { folder: s.repo, work: 'x', agent: 'Claude', may_change_files: true }, chat), /^Error: Grok .* may change files there/)
 })
 test('waiting ends in time, work can be stopped by its own chat, and all at once by the person', async (t) => {
   const s = setup(t); s.allow('edit'); const c = await s.chat('claude-code'), id = idIn(await c('hand_out_work', { folder: s.repo, work: 'SLOW one', may_change_files: true }))

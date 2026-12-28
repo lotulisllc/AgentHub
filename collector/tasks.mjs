@@ -157,11 +157,14 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
     const kept = await notes(cwd, mode === 'edit') // the project's notes, for an agent that knows nothing of it yet
     mkdirSync(root, { recursive: true, mode: 0o700 })
     const dir = join(root, id)
+    if (existsSync(join(root, 'never', id))) throw new Error('That attempt was given up. Start it again')
     try { mkdirSync(dir, { mode: 0o700 }) } catch (e) { if (e.code === 'EEXIST') throw new Error('That task was already started'); throw e }
     const turn = randomUUID()
-    if (input || kept) writeFileSync(join(dir, `input-${turn}.txt`), [input || prompt, kept].filter(Boolean).join('\n\n'), { mode: 0o600 })
-    save(join(dir, 'task.json'), { id, agent, cwd, mode, title: title || short(prompt, 80), from: from || null, ask, before, notes: !!kept, command, how, createdAt: Date.now() })
-    save(join(dir, 'run.json'), { state: 'working', turn, session: takesId ? id : null, turns: [{ prompt }], startedAt: Date.now() })
+    try {
+      if (input || kept) writeFileSync(join(dir, `input-${turn}.txt`), [input || prompt, kept].filter(Boolean).join('\n\n'), { mode: 0o600 })
+      save(join(dir, 'task.json'), { id, agent, cwd, mode, title: title || short(prompt, 80), from: from || null, ask, before, notes: !!kept, command, how, createdAt: Date.now() })
+      save(join(dir, 'run.json'), { state: 'working', turn, session: takesId ? id : null, turns: [{ prompt }], startedAt: Date.now() })
+    } catch (e) { rmSync(dir, { recursive: true, force: true }); throw e } // nothing has started: the same task may be tried again
     await launch(dir, turn)
   }
   /** Starts the next turn of a task that stands still. Only inside `alone`. */
@@ -265,5 +268,14 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
       if (failed.length) throw new Error(`Nothing more is handed out, but this could not be stopped: ${failed.join('. ')}`)
     }),
     stop: ({ id }) => alone(() => end(id)),
+    /** How a task stands that began here, however old. When it did not begin, false, and it never will: a request for it may still be on its way. */
+    forget: ({ id }) => alone(() => {
+      if (!ID.test(id || '')) throw new Error('The task has no proper id')
+      const dir = join(root, id), none = join(root, 'never')
+      if (['task.json', 'run.json'].every((f) => existsSync(join(dir, f))) || existsSync(join(dir, 'who.json'))) { const { state, at, error } = read(id, Date.now(), true); return { state, at, error } } // both are there before anything runs
+      mkdirSync(none, { recursive: true, mode: 0o700 }); writeFileSync(join(none, id), '', { mode: 0o600 })
+      rmSync(dir, { recursive: true, force: true }) // cut off while it was made, so nothing runs in it
+      return false
+    }),
   }
 }

@@ -11,9 +11,10 @@ import { newsWatcher, tell } from './alerts.mjs'
 import { cards } from './cards.mjs'
 import { SOURCES, checked } from './check.mjs'
 import { clean, enlist, examine, isHost, prepare } from './computers.mjs'
-import { VERSION, changeSettings, collector, isName, namedHubs, networkFile, service, settings, top } from './config.mjs'
+import { VERSION, changeSettings, collector, isName, namedHubs, networkFile, queueFile, service, settings, top } from './config.mjs'
 import { finder } from './network.mjs'
 import { idleSeconds, newTopic, phoneSettings, send as sendToPhone, toPhone, whenToTell } from './phone.mjs'
+import { workQueue } from './queue.mjs'
 import { run, stopAll } from '../collector/util.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -27,7 +28,7 @@ const SLOW = ['review', 'handoff', 'link'] // these read the changes in a projec
 const runUrl = /^https?:\/\//.test(cfg.runUrl || '') ? cfg.runUrl : null
 
 // Each source: { data, error, fresh, checked, limit }. fresh is false from a disconnect until that source is read again.
-const blank = (m) => ({ id: m.id, name: String(m.name || m.id), type: m.type || 'local', to: m.type === 'ssh' ? m.host : null, online: false, off: m.off === true, lastSeen: null, error: null, host: null, agents: [], canStart: null, reads: [], quietMs, sources: {} })
+const blank = (m) => ({ id: m.id, name: String(m.name || m.id), type: m.type || 'local', to: m.type === 'ssh' ? m.host : null, online: false, off: m.off === true, lastSeen: null, error: null, host: null, agents: [], canStart: null, room: null, reads: [], quietMs, sources: {} })
 const machines = new Map(cfg.machines.map((m) => [m.id, blank(m)]))
 const links = new Map() // machine id -> ask(request) on its open connection
 const closers = new Map() // machine id -> ends its connection for good
@@ -42,7 +43,10 @@ function send(c, o) {
 const push = (m) => { for (const c of clients) send(c, m) }
 const net = finder({ file: cfg.networkCommand ? null : networkFile({ path: cfgPath, name }), command: Array.isArray(cfg.networkCommand) ? cfg.networkCommand.map(String) : null, machines: () => cfg.machines, changed: () => push(network()) })
 let phone = cfg.sample ? null : phoneSettings(cfg.phone), phoneLast = null, phoneUnsure = false // when something was last sent to the phone, and what went wrong; whether this Mac does not say if anyone is at it
-const network = () => ({ ...net.view(), phone: phone && { ...phone, last: phoneLast, unsure: phoneUnsure }, ...(cfg.sample ? { host: 'This computer', sample: true } : {}), version: VERSION, hub: name, computers: [...machines.keys()] })
+/** Asks a computer something for the queue. */
+const askFor = async (id, o) => { const ask = links.get(id); return ask ? ask({ req: randomUUID(), ...o }) : { error: 'That computer is not connected now' } }
+const queue = workQueue({ file: cfg.sample ? null : queueFile({ path: cfgPath, name }), begin: cfg.sample ? { items: (cfg.queue || []).map((x) => ({ at: Date.now(), after: null, machine: null, cwd: null, ...x })), begun: cfg.begun || [], holds: [] } : null, all: () => [...machines.values()], ask: askFor, changed: () => push(network()) })
+const network = () => ({ ...net.view(), queue: queue.view(), phone: phone && { ...phone, last: phoneLast, unsure: phoneUnsure }, ...(cfg.sample ? { host: 'This computer', sample: true } : {}), version: VERSION, hub: name, computers: [...machines.keys()] })
 
 function connect(m, wait = 1000) {
   const state = machines.get(m.id)
@@ -69,8 +73,8 @@ function connect(m, wait = 1000) {
     if (!d) { errText = 'this computer sent something that is not from a collector'; return }
     heard = Date.now(); state.lastSeen = heard
     let changed = !state.online
-    if (d.type === 'reply') { asked.get(d.req)?.({ error: d.error }); return }
-    if (d.type === 'hello') { good = true; read.clear(); links.set(m.id, ask); state.canStart = d.canStart; limits = d.limits; state.reads = Object.keys(limits); for (const k of Object.keys(state.sources)) if (state.reads.length && !state.reads.includes(k)) delete state.sources[k]; Object.assign(state, { online: true, error: null, host: d.host, agents: d.agents, platform: d.platform }); changed = true }
+    if (d.type === 'reply') { asked.get(d.req)?.({ error: d.error, found: d.found }); return }
+    if (d.type === 'hello') { good = true; read.clear(); links.set(m.id, ask); state.canStart = d.canStart; state.room = d.room; limits = d.limits; state.reads = Object.keys(limits); for (const k of Object.keys(state.sources)) if (state.reads.length && !state.reads.includes(k)) delete state.sources[k]; Object.assign(state, { online: true, error: null, host: d.host, agents: d.agents, platform: d.platform }); changed = true }
     if (!good) return
     const s = state.sources[d.source]
     if (d.type === 'data') {
@@ -161,6 +165,9 @@ const HERE = {
     if (what !== 'test') throw new Error('Unknown request')
     const error = await sendToPhone(phone, ['Agent Hub', 'This is a test. Alerts will look like this']); phoneLast = { at: Date.now(), error }; push(network()); if (error) throw new Error(`The test was not sent. ${error}`)
   },
+  queue: ({ id, agent, machine, cwd, name: same, mode, prompt, from }) => queue.add({ id, agent, machine, cwd, same, mode, prompt, after: from }),
+  queuenow: (b) => queue.now(b), queuefirst: (b) => queue.first(b), queuedrop: (b) => queue.drop(b),
+  queuepause: ({ options }) => queue.pause(options === 'on'), queuego: ({ machine, agent }) => queue.goOn({ machine, agent }),
   hubs: async () => ({ hubs: await hubs() }),
   hub: async ({ name: which }) => {
     if (which && !isName(which)) throw new Error('Use small letters, digits and "-" for its name')
@@ -169,7 +176,7 @@ const HERE = {
     if (!r.ok) throw new Error(r.err); return { hubs: await hubs() }
   },
 }
-const CHANGES = ['connect', 'off', 'on', 'remove', 'hub', 'phone'] // refused by a hub over sample data
+const CHANGES = ['connect', 'off', 'on', 'remove', 'hub', 'phone', 'queue', 'queuenow', 'queuefirst', 'queuedrop', 'queuepause', 'queuego'] // refused by a hub over sample data
 /** Starts, answers or stops a task, or changes the hub's computers. Only this page may ask: a browser names the page a request comes from in Origin. */
 function act(req, res) {
   const say = (code, o) => { if (!res.headersSent) res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(o)) }
@@ -225,20 +232,21 @@ async function phoneRound() {
     if (!phone.always) idle = await idleSeconds() // looked at just before anything is sent
     const unsure = !!phone && !phone.always && idle === undefined; if (unsure !== phoneUnsure) { phoneUnsure = unsure; push(network()) }
     if (!phone) return
-    const all = [...machines.values()], { topic } = phone, some = phoneNews(cards(all), all, Date.now(), whenToTell(phone, idle))
+    const all = [...machines.values()], { topic } = phone, some = phoneNews(cards(all, Date.now(), queue.view()), all, Date.now(), whenToTell(phone, idle))
     if (!some.length) return
-    const error = await toPhone(() => phone, some, (c) => cards([...machines.values()]).some((x) => x.key === c.key && x.state === c.state && forPhone(x)?.id === forPhone(c).id)); if (phone?.topic === topic) { phoneLast = { at: Date.now(), error }; push(network()) }
+    const error = await toPhone(() => phone, some, (c) => cards([...machines.values()], Date.now(), queue.view()).some((x) => x.key === c.key && x.state === c.state && forPhone(x)?.id === forPhone(c).id)); if (phone?.topic === topic) { phoneLast = { at: Date.now(), error }; push(network()) }
   } catch (e) { console.error(`The phone could not be told: ${e.message}`) } finally { looking = false }
 }
 setInterval(() => {
   const all = [...machines.values()]; let n
-  try { n = news(cards(all), all) } catch (e) { console.error(`The cards could not be made: ${e.message}`); return } // one computer's odd message must not end the hub
+  try { n = news(cards(all, Date.now(), queue.view()), all) } catch (e) { console.error(`The cards could not be made: ${e.message}`); return } // one computer's odd message must not end the hub
   phoneRound()
   if (n.length) tell(n, { alerts: cfg.alerts !== false, alertCommand }).catch((e) => console.error(`An alert could not be sent: ${e.message}`))
 }, Math.min(5000, quietMs))
+if (!cfg.sample) setInterval(() => { if (!stopping) try { queue.tick() } catch (e) { console.error(`The queue could not go on: ${e.message}`) } }, 2000)
 async function stop() {
   if (stopping) return
-  stopping = true
+  stopping = true; queue.close()
   for (const c of children) { c.stdin.end(); c.kill() }
   const others = stopAll() // a check or a look that is still going
   const until = Date.now() + 1500

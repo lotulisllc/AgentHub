@@ -2,6 +2,12 @@
 
 The newest version is on top. To get it, see [Update and remove](README.md#update-and-remove). Update your other computers too: a computer with an older version still shows its sessions, but the newer features do not work for it.
 
+## 0.11.0 (27 December 2026)
+
+- **Queue.** Put in your work, and each task starts by itself when there is room, or after another one is done. Tasks that change files wait for each other, a used-up plan is waited out, and after a failure the rest is held until you say so. [More](README.md#queue)
+- **Whichever computer has room first.** A project that several computers have can go to the one that is least busy.
+- New in the terminal: `agent-hub run … --later`, `--after`, and `agent-hub queue`.
+
 ## 0.10.0 (27 December 2026)
 
 - **Any AI.** Gemini, Grok and Meta (Muse Code) are now standard. Models in Ollama or LM Studio on your own computer are found, and added with one click. Any other AI that has a command is added with `agent-hub ai add`. [More](README.md#any-ai)

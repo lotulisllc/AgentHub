@@ -25,6 +25,12 @@ const HELP = `agent-hub ${VERSION}: see and run your coding agents on all your c
         --edit      let it change files (without this it may only read)
         --anyway    start even when another agent is changing files there
         --wait      wait for the answer and print it
+        --later     put it in the queue: it starts by itself when there is room. With "any" as the computer, on whichever
+                    connected one has the project and has room first
+        --after <number>  the same, once that one in the queue is done. "last" is the last one in it
+  agent-hub queue                             What waits, in order, and why
+  agent-hub queue now|first|drop <number>     Start one now (also when paused, held or waiting for another), move it to the front, or take it out
+  agent-hub queue pause|go                    Start nothing more, or go on, also after one went wrong
   agent-hub review [computer] <agent>         Have an agent look at the changes in this folder, or --in <project or folder>. "all" asks every agent
         --uncommitted  only what is not committed yet (without this: everything not merged)
         --wait      wait for the answers and print them. Ends with code 1 when changes are needed
@@ -61,7 +67,7 @@ if (which >= 0) {
   if (!name || !isName(name)) { console.error('Use: agent-hub --hub <name>, with small letters, digits and "-"'); process.exit(1) }
   process.env.AGENT_HUB_NAME = name; delete process.env.AGENT_HUB_CONFIG; delete process.env.AGENT_HUB_PORT
 }
-const { values: opt, positionals: [cmd = 'open', ...rest] } = (() => { try { return parseArgs({ args: argv, allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, 'no-open': { type: 'boolean' }, in: { type: 'string' }, edit: { type: 'boolean' }, anyway: { type: 'boolean' }, wait: { type: 'boolean' }, uncommitted: { type: 'boolean' }, name: { type: 'string' }, at: { type: 'string' }, command: { type: 'string' }, model: { type: 'string' }, server: { type: 'string' }, edits: { type: 'string' }, reads: { type: 'string' }, prompt: { type: 'string' } } }) } catch (e) { console.error(e.message); process.exit(1) } })()
+const { values: opt, positionals: [cmd = 'open', ...rest] } = (() => { try { return parseArgs({ args: argv, allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, 'no-open': { type: 'boolean' }, in: { type: 'string' }, edit: { type: 'boolean' }, anyway: { type: 'boolean' }, wait: { type: 'boolean' }, later: { type: 'boolean' }, after: { type: 'string' }, uncommitted: { type: 'boolean' }, name: { type: 'string' }, at: { type: 'string' }, command: { type: 'string' }, model: { type: 'string' }, server: { type: 'string' }, edits: { type: 'string' }, reads: { type: 'string' }, prompt: { type: 'string' } } }) } catch (e) { console.error(e.message); process.exit(1) } })()
 const { cfg, port, path: cfgPath, name: hubIs } = await (async () => {
   try {
     const name = process.env.AGENT_HUB_NAME
@@ -105,6 +111,7 @@ async function restart(h) {
   for (let i = 0; i < 150; i += 1) { const n = await hub(); if (n) return n; await wait(200) } // macOS starts it again
   return fail(`macOS has not started the hub again. Try: ${agentHub} service install`)
 }
+const queueNow = async () => (await (await fetch(`${base}/api/network`, { signal: AbortSignal.timeout(10000) })).json()).queue
 const machines = async () => (await fetch(`${base}/api/state`, { signal: AbortSignal.timeout(10000) })).json()
 /** Starts a program that goes on by itself. False when it could not be started, or gave up within three seconds. */
 const leave = (cmd, args) => new Promise((r) => {
@@ -156,8 +163,8 @@ async function openHub(way, opt) {
   mkdirSync(hubDir(), { recursive: true, mode: 0o700 }); writeFileSync(choice, way, { mode: 0o600 }) // only a way that worked is remembered
 }
 
-function statusText(all) {
-  const list = cards(all), out = [`Agent Hub${hubIs ? ` ${hubIs}` : ''}  ${shown}`, '', ...(all.length ? [] : ['No computers yet'])], wide = Math.max(...all.map((m) => clean(m.name).length))
+function statusText(all, queue) {
+  const list = cards(all, Date.now(), queue), out = [`Agent Hub${hubIs ? ` ${hubIs}` : ''}  ${shown}`, '', ...(all.length ? [] : ['No computers yet'])], wide = Math.max(...all.map((m) => clean(m.name).length))
   for (const m of all) {
     const open = AGENTS.flatMap((s) => sessions(m, s).filter((x) => !['done', 'stopped', 'failed'].includes(x.state)).map((x) => (s === 'tasks' ? x.session || x.id : x.id) + x.agent))
     const unread = m.online && !m.sources.claude
@@ -171,15 +178,15 @@ function statusText(all) {
     }
     if (some.length > max) out.push(`  and ${some.length - max} more on the dashboard`)
   }
-  block('Needs you', list.filter((c) => c.col === 'needs')); block('Working', list.filter((c) => c.col === 'work'))
+  block('Needs you', list.filter((c) => c.col === 'needs')); block('Working', list.filter((c) => c.col === 'work')); if (queue?.items.length) block(`In the queue${queue.paused ? ', paused' : ''}`, list.filter((c) => c.wait && c.col === 'queue'))
   return out.join('\n')
 }
 async function status(opt) {
   const h = await hub()
   if (h === false) fail(OTHER)
   if (!h) fail(`The hub is not running. Start it with: ${agentHub}`)
-  const all = await machines()
-  say(opt.json ? JSON.stringify({ computers: all.map((m) => ({ id: m.id, name: m.name, online: m.online, error: m.error })), cards: cards(all) }, null, 2) : statusText(all))
+  const all = await machines(), queue = await queueNow()
+  say(opt.json ? JSON.stringify({ computers: all.map((m) => ({ id: m.id, name: m.name, online: m.online, error: m.error })), cards: cards(all, Date.now(), queue) }, null, 2) : statusText(all, queue))
 }
 
 /** The folder meant by `want` on computer `m`: a path, or the name of a project or folder. */
@@ -200,7 +207,10 @@ async function post(body, ms = 20000) { return (await fetch(`${base}/api/do`, { 
 async function runTask(pos, opt, review = false) {
   if (review ? pos.length < 1 || pos.length > 2 : pos.length < 2 || pos.length > 3) fail(review ? 'Use: agent-hub review [computer] <agent>, or "all" for every agent' : 'Use: agent-hub run [computer] <agent> "<task>"\nPut the whole task in quotes')
   const [agentWord, words] = review ? [pos.at(-1), 'review'] : pos.slice(-2), named = pos.length === (review ? 2 : 3) ? pos[0] : null
+  if (opt.after !== undefined) opt.later = true
+  if (opt.later && (opt.wait || opt.anyway)) fail('--later cannot go with --wait or --anyway')
   const here = cfg.machines.find((m) => (m.type || 'local') === 'local')
+  if (!review && named?.toLowerCase() === 'any' && !cfg.machines.some((m) => String(m.name || m.id).toLowerCase() === 'any')) return runAnywhere(agentWord, words, opt)
   if (!named && !here) fail('This computer is not one of the hub\'s. Name the computer first')
   const isIt = (m) => m.id === named || String(m.name || m.id).toLowerCase() === String(named).toLowerCase()
   const entry = named ? cfg.machines.find(isIt) : here
@@ -226,6 +236,7 @@ async function runTask(pos, opt, review = false) {
   if (review) return runReview(m, agentWord, pickFolder(m, want), opt)
   const agent = m.canStart.find((a) => a.toLowerCase() === agentWord.toLowerCase())
   if (!agent) fail(`${clean(agentWord)} cannot be started on ${clean(m.name)}. It has: ${m.canStart.map(clean).join(', ') || 'no agent the hub can start'}`)
+  if (opt.later) return enqueue({ agent, machine: m.id, cwd: pickFolder(m, want), name: '', prompt }, opt)
   const cwd = pickFolder(m, want), others = opt.edit ? writersIn(m, cwd) : []
   if (others.length && !opt.anyway) fail(`Not started: ${others.map((s) => `${clean(s.agent)} (${clean(s.title)})`).join(' and ')} may be changing files in ${clean(cwd)} now, and two at once can undo each other's work.\nTo start all the same, add --anyway`)
   const id = randomUUID()
@@ -240,6 +251,42 @@ async function runTask(pos, opt, review = false) {
   fail(t.refused.length ? `It was not allowed to use: ${t.refused.map(clean).join(', ')}` : `It ${t.state === 'stopped' ? 'was stopped' : 'did not finish'}${t.error ? `: ${clean(t.error)}` : ''}`)
 }
 
+/** The one in the queue that a person means: its number in the list, or "last". */
+function numbered(q, word) {
+  const i = word === 'last' ? q.items.length : /^\d+$/.test(word || '') ? Number(word) : 0
+  return q.items[i - 1] || fail(q.items.length ? `Give a number from 1 to ${q.items.length}. See them with: ${agentHub} queue` : 'The queue is empty')
+}
+async function enqueue(o, opt) {
+  const after = opt.after === undefined ? null : numbered(await queueNow(), opt.after), r = await post({ do: 'queue', id: randomUUID(), mode: opt.edit ? 'edit' : 'read', from: after?.id || '', ...o })
+  if (r.error) fail(clean(r.error))
+  say(`It is in the queue${after ? `, after "${clean(after.title)}"` : ''}. ${clean(o.agent)} starts by itself when there is room, while the hub is running.\nSee it with: ${agentHub} queue`)
+}
+/** Puts work in the queue for whichever computer has the project and room first. */
+async function runAnywhere(word, words, opt) {
+  if (!opt.later) fail('Use --later with "any": the hub then starts it on the first computer that has room')
+  if (!opt.in) fail('Say which project: --in <project>')
+  const prompt = words === '-' ? await piped() : words; if (!prompt.trim()) fail('Write what should be done')
+  await start(); const all = (await machines()).filter((m) => m.online && m.canStart), agent = all.flatMap((m) => m.canStart).find((a) => a.toLowerCase() === word.toLowerCase()); if (!agent) fail(`${clean(word)} cannot be started on any connected computer`)
+  const found = [...new Map(all.flatMap((m) => projectsOf(m)).filter((r) => r.name.toLowerCase() === opt.in.toLowerCase()).map((r) => [r.same, r])).values()], same = found.filter((r) => r.same)
+  if (!same.length) fail(found.length ? `${clean(opt.in)} is not pushed to a server, so the hub cannot tell whether two computers have the same project. Name the computer instead of "any"` : `No connected computer has a project called ${clean(opt.in)}, or it is still being read`)
+  if (same.length > 1) fail(`More than one project is called ${clean(opt.in)}. Name the computer instead of "any"`)
+  return enqueue({ agent, machine: '', cwd: '', name: same[0].same, prompt }, opt)
+}
+const projectsOf = (m) => data(m, 'git')?.items || []
+async function showQueue([what, which, ...more]) {
+  const h = await hub(); if (h === false) fail(OTHER); if (!h) fail(`The hub is not running. Start it with: ${agentHub}`)
+  const q = await queueNow(); if (!q) fail(`The running hub is an older one. Restart it: ${agentHub} quit, then ${agentHub}`)
+  if (more.length || (what && !['now', 'first', 'drop', 'pause', 'go'].includes(what)) || (['pause', 'go'].includes(what) && which)) fail('Use: agent-hub queue, or agent-hub queue now, first or drop with a number, or agent-hub queue pause or go')
+  if (['now', 'first', 'drop'].includes(what)) { const e = numbered(q, which), r = await post({ do: `queue${what}`, id: e.id }); if (r.error) fail(`${clean(r.error)}${/changing files in that folder/.test(r.error) ? '. To start it all the same, open it on the dashboard' : ''}`); say(`"${clean(e.title)}" ${{ now: 'has started', first: 'is the first now', drop: 'was taken out' }[what]}`); return }
+  if (what) {
+    const r = await post(what === 'pause' ? { do: 'queuepause', options: 'on' } : { do: 'queuego' }); if (r.error) fail(clean(r.error))
+    say(what === 'pause' ? 'The queue is paused. What is running goes on' : 'The queue goes on'); return
+  }
+  if (q.error) fail(clean(q.error))
+  if (!q.items.length) { say(`The queue is empty${q.paused ? ', and paused' : ''}. Put work in it with: ${agentHub} run claude "<task>" --later`); return }
+  const all = await machines(); if (q.paused) say(`The queue is paused. Go on with: ${agentHub} queue go\n`)
+  q.items.forEach((e, i) => say(`${String(i + 1).padStart(2)}  ${clean(e.title)}\n    ${clean(e.agent)}, ${e.mode === 'edit' ? 'may change files' : 'only reads'}, ${e.machine ? `${clean(e.cwd)} on ${clean(all.find((m) => m.id === e.machine)?.name || e.machine)}` : `${clean(e.project)} on any computer`}\n    ${clean(e.why)}`))
+}
 /** Waits until a task has ended, and gives it. */
 async function ended(machine, id) {
   for (let lost = 0; ;) {
@@ -371,12 +418,12 @@ async function service(what) {
 
 try {
   // An option that does nothing here is refused, so that a misplaced one is noticed.
-  const takes = { open: ['no-open'], status: ['json'], run: ['in', 'edit', 'anyway', 'wait'], review: ['in', 'uncommitted', 'wait'], usage: ['json'], add: ['name', 'at', 'command'], ai: ['model', 'server', 'edits', 'reads', 'prompt'] }[cmd] || []
+  const takes = { open: ['no-open'], status: ['json'], run: ['in', 'edit', 'anyway', 'wait', 'later', 'after'], review: ['in', 'uncommitted', 'wait'], usage: ['json'], add: ['name', 'at', 'command'], ai: ['model', 'server', 'edits', 'reads', 'prompt'] }[cmd] || []
   if (opt.version) say(VERSION)
   else if (opt.help || cmd === 'help') say(HELP)
   else {
     for (const k of Object.keys(opt)) if (!takes.includes(k)) fail(`--${k} has no meaning for "agent-hub ${cmd}". See: agent-hub help`)
-    const most = { run: 3, review: 2, add: 1, service: 1 }[cmd] ?? 0
+    const most = { run: 3, review: 2, queue: 2, add: 1, service: 1 }[cmd] ?? 0
     if (rest.length > most && cmd !== 'run' && cmd !== 'review' && cmd !== 'ai') fail(`Too many words. See: agent-hub help`)
     if (cmd === 'open') await openHub(null, opt)
     else if (Object.hasOwn(WAYS, cmd)) await openHub(cmd, opt)
@@ -384,6 +431,7 @@ try {
     else if (cmd === 'run') await runTask(rest, opt)
     else if (cmd === 'review') await runTask(rest, opt, true)
     else if (cmd === 'usage') await usage(opt)
+    else if (cmd === 'queue') await showQueue(rest)
     else if (cmd === 'ai') await ai(rest, opt)
     else if (cmd === 'add') await add(rest[0], opt)
     else if (cmd === 'doctor') await doctor()

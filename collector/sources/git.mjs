@@ -1,5 +1,6 @@
 // Uncommitted, unpushed and unmerged work in every repository under the scan folders. Nothing is fetched or written, and
 // nothing a repository's own settings name is run: a downloaded folder must not get to run a command by being looked at.
+import { createHash } from 'node:crypto'
 import { readdirSync, realpathSync, statSync } from 'node:fs'
 import { cpus, loadavg } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
@@ -67,6 +68,15 @@ const real = (p) => { try { return realpathSync.native(p) } catch { return resol
 /** Whether folder `dir` is `tree` or in it, however the system spells the two paths. */
 export function inside(dir, tree) { if (!dir) return false; const r = relative(real(tree), real(dir)); return r === '' || (!/^\.\.([\\/]|$)/.test(r) && !isAbsolute(r)) }
 
+const ANYCASE = /^(github\.com|gitlab\.com|bitbucket\.org)\//, USUAL = { ssh: '22', https: '443', http: '80', git: '9418' }
+/** A name for a project that is the same on every computer: made from where it is pushed to, without giving that away. Null without one. */
+export function sameAs(url) {
+  const u = String(url || '').trim(), m = /^(?:git\+)?(ssh|https?|git):\/\/(?:[^/@]*@)?([^/:]+)(?::(\d+))?\/+(.+)$/i.exec(u), short = m ? null : /^(?:[^/@:]+@)([^/:]+):(.+)$/.exec(u) // me@server:path
+  if (!m && !short) return null
+  const host = (m ? m[2] : short[1]).toLowerCase(), port = m?.[3] && m[3] !== USUAL[m[1].toLowerCase()] ? `:${m[3]}` : '', raw = m ? m[4] : short[2], path = raw.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '')
+  const who = (m ? /^ssh:\/\/([^/@:]+)[^/@]*@/i.exec(u.replace(/^git\+/, '')) : /^([^/@:]+)@/.exec(u))?.[1], home = who && (m ? raw.startsWith('~') : !raw.startsWith('/')) // a path from that person's own home folder
+  const plain = `${host}${port}/${path}`, at = home && !ANYCASE.test(plain) ? `${who}@${plain}` : plain; return createHash('sha256').update(ANYCASE.test(at) ? at.toLowerCase() : at).digest('hex').slice(0, 16)
+}
 /** A reader that remembers each checkout. `git status` is costly on a big repository, so quiet ones are read rarely. */
 export function gitReader(roots, { active = () => [], gap = 300, now = Date.now, busy = overloaded } = {}) {
   const seen = new Map(), homes = new Map()
@@ -88,7 +98,8 @@ export function gitReader(roots, { active = () => [], gap = 300, now = Date.now,
   async function repoOf(start, common, dirs) {
     const list = await git(start, ['worktree', 'list', '--porcelain'])
     const paths = list.ok ? parseWorktrees(list.out).map((w) => w.path) : [], repo = paths[0] || start
-    const out = { repo, id: common, name: repo.split(/[\\/]/).pop(), base: '', trees: [], branches: [] }
+    const pushed = (await git(repo, ['remote', 'get-url', '--push', '--all', 'origin'])).out.split('\n').filter(Boolean) // two places are not one project
+    const out = { repo, id: common, same: sameAs(pushed.length === 1 ? pushed[0] : null), name: repo.split(/[\\/]/).pop(), base: '', trees: [], branches: [] }
     if (!list.ok) return { ...out, error: list.err }
     const base = await baseOf(repo)
     out.base = base.replace(/^refs\/(remotes|heads)\//, '')

@@ -35,6 +35,8 @@ export function settings(name = hubName()) {
 }
 /** Where a hub keeps what it found on the network. One started with other settings has a file of its own. */
 export const networkFile = ({ path, name }) => join(hubDir(name), !name && process.env.AGENT_HUB_CONFIG ? `network-${createHash('sha256').update(path).digest('hex').slice(0, 12)}.json` : 'network.json')
+/** Where a hub keeps its queue, in the same way. */
+export const queueFile = (at) => networkFile(at).replace(/network([^\\/]*)$/, 'queue$1')
 /** The named hubs on this computer: [{ name, port }]. */
 export function namedHubs() {
   let names; try { names = readdirSync(others()).filter(isName).sort() } catch { return [] }

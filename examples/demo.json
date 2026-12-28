@@ -3,6 +3,12 @@
   "alerts": false,
   "sample": true,
   "networkCommand": ["node", "examples/demo.mjs", "network"],
+  "queue": [
+    { "id": "00000000-0000-4000-8000-000000000001", "agent": "Codex", "mode": "edit", "prompt": "Check that every page of the bakery site can be read in dark mode", "machine": "laptop", "cwd": "/work/bakery-site", "project": "bakery-site" },
+    { "id": "00000000-0000-4000-8000-000000000002", "agent": "Gemini", "mode": "read", "prompt": "Write a list of what is new for the next newsletter", "machine": "laptop", "cwd": "/work/newsletter", "project": "newsletter", "after": "00000000-0000-4000-8000-000000000001" },
+    { "id": "00000000-0000-4000-8000-000000000003", "agent": "Home model", "mode": "read", "prompt": "Suggest names for the cake photo albums", "machine": "desktop", "cwd": "/work/cake-photos", "project": "cake-photos", "after": "m1" }
+  ],
+  "begun": [{ "id": "m1", "task": "m1", "machine": "desktop", "agent": "Home model", "title": "Name the cake photos after what is on them", "state": "working" }],
   "machines": [
     { "id": "laptop", "name": "Laptop", "type": "command", "command": ["node", "examples/demo.mjs", "laptop"] },
     { "id": "desktop", "name": "Desktop", "type": "command", "command": ["node", "examples/demo.mjs", "desktop"] },

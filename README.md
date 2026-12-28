@@ -1,12 +1,12 @@
 # Agent Hub
 
-One live page showing what your coding agents are doing on all your computers, and the git work they have left uncommitted, unpushed or unmerged. If you allow it, you can start tasks from it too, with Claude, Codex, Gemini, Grok, Meta, Mistral, a model on your own computer or [any other AI that has a command](#any-ai). You can have one agent review another's work, hand work over when an agent runs out, keep notes for each project that every agent gets, and let your own chats hand out work to the other agents.
+One live page showing what your coding agents are doing on all your computers, and the git work they have left uncommitted, unpushed or unmerged. If you allow it, you can start tasks from it too, with Claude, Codex, Gemini, Grok, Meta, Mistral, a model on your own computer or [any other AI that has a command](#any-ai). You can put work in a [queue](#queue) that starts by itself, have one agent review another's work, hand work over when an agent runs out, keep notes for each project that every agent gets, and let your own chats hand out work to the other agents.
 
 It reads the session files that Claude Code, Codex and Mistral Vibe already write, so chats open in VS Code appear without any setup in VS Code. It also sees what they have running, and so tells long tests from an agent that is [stuck](#stuck-agents-and-collisions).
 
 ![A 40 second tour with made-up sample data from a bakery: the board, plan usage, reviews by other agents, project notes, phone alerts, computers, network and git work](docs/demo.gif)
 
-Latest version: 0.10.0. See [What's new](CHANGELOG.md).
+Latest version: 0.11.0. See [What's new](CHANGELOG.md).
 
 ## What you need
 
@@ -52,7 +52,7 @@ To look at it first with sample data: `AGENT_HUB_CONFIG=examples/demo.json npm s
 
 **How do computers connect?** One computer runs the hub and reaches the others over SSH. Each needs this folder, Node and git. The Computers section lists the ones it finds; choose one and press Connect (see [Computers](#computers)). When one drops off, its cards are marked as old and the hub keeps trying to reach it.
 
-**How many computers and sessions can it handle?** There is no set limit on either. It has been used with a few computers so far, not with dozens. Tasks started from the hub are limited to 3 at once on each computer; change that with `maxTasks`. Your agents' own plans limit them too.
+**How many computers and sessions can it handle?** There is no set limit on either. It has been used with a few computers so far, not with dozens. Tasks started from the hub are limited to 3 at once on each computer; change that with `maxTasks`. More can wait in the [queue](#queue). Your agents' own plans limit them too.
 
 **Can I run more than one?** Yes. Separate hubs on one computer or network each have their own computers and page (see [Separate hubs](#separate-hubs)).
 
@@ -109,6 +109,8 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 | `agent-hub status` | Every computer, what needs you and what is running (`--json` for scripts) |
 | `agent-hub run claude "explain this project"` | Starts a task in this folder. It may only read, unless you add `--edit` |
 | `agent-hub run laptop codex "fix the tests" --in my-app --edit` | The same on another computer, in a project there |
+| `agent-hub run claude "write the tests" --edit --later` | Puts it in the [queue](#queue). `--after last` has it follow the last one there; `run any claude … --in my-app --later` takes whichever computer has room first |
+| `agent-hub queue` | What waits, in order, and why. `now`, `first` or `drop` with a number changes one; `pause` and `go` are for all of it |
 | `agent-hub review codex` | Has Codex look at the changes in this folder. `all` asks every agent; `--uncommitted` leaves commits out |
 | `agent-hub usage` | How much of each agent's plan is used (`--json` for scripts) |
 | `agent-hub ai` | The AIs on this computer, and how to add one |
@@ -221,10 +223,42 @@ Off until you set `"allowStart": true` in `collector.json` on a computer. Each c
 - Mistral's VS Code extension has no command of its own. Its sessions show without it; to start tasks, install [Vibe's command line](https://github.com/mistralai/mistral-vibe). It uses the same sign-in.
 - On a Mac reached over SSH, tasks run in the desktop session of the person logged in there, because sign-ins are kept in a keychain that SSH cannot open. With nobody logged in, they are started over SSH and an agent may say it is not signed in.
 - The agents use your own sign-in and count towards your plan. Your hooks and settings for that folder apply.
-- At most 3 tasks run at once on a computer (`maxTasks`).
+- At most 3 tasks run at once on a computer (`maxTasks`). To have more wait their turn, use the [queue](#queue).
 - A task goes on when the hub or the connection stops. A restart of its computer ends it; its card then says "stalled", and a reply continues it.
 - What you asked, what a reviewer or the next agent was told, the answers and the agent's output (up to 100 MB a turn) are kept in `~/.agent-hub/tasks`, readable only by you, until you delete them. The page shows a task's last 6 turns.
 - The page has no login. With this on, **any program or user on the hub's computer can start agents as you**. Leave it off on a shared computer.
+
+## Queue
+
+Put in your work, up to 100 tasks at a time. The hub starts each task by itself, in order, when nothing is in its way.
+
+In **New task**, choose under **When**:
+
+| Choice | When it starts |
+|---|---|
+| Now | At once, or not at all when that computer has no place free |
+| When there is room | As soon as a place is free on that computer |
+| After this one is done | The same, but not before the task you choose is done |
+
+Under **Folder** you can also choose a project under **Whichever computer has room first**. It shows when two or more connected computers have the same project, told by the address it is pushed to. For a server of your own, that address has to be written the same way on each computer. The one with the fewest tasks gets it, and the work is done in that computer's own copy: on the branch that is open there, and as up to date as that copy is.
+
+What waits is in the **Queued** column, each with the reason:
+
+- A task that may change files waits while anybody else who may change files works in the same folder, your own chats too. One that only reads does not.
+- When an agent's plan is used up, its tasks wait until the plan starts again. This needs the figures under [Usage](#usage).
+- When a task from the queue fails, the ones for the same AI on the same computer are held, because they would most likely fail too. Put right what was wrong, then press **Let … go on**.
+- When not everything about the agents on a computer can be read, tasks that may change files are held there. The reason says what could not be read.
+- A task that waits for another is held when that one failed, was stopped or has a question for you. Answer it, and the queue goes on once it is done.
+
+Held tasks move to **Needs you**, and you are told like for anything else there. Open a card to start it now, move it to the front or take it out. **Pause the queue** means that nothing starts by itself; what is running goes on.
+
+**Start now** is your own decision, so it does not wait for a pause, an earlier failure or the task it comes after. It still asks you first when somebody else may be changing files in that folder.
+
+- The hub must be running, and the computer awake. The queue is kept when the hub stops, and goes on when it starts.
+- One hub at a time works from a queue. A second one with the same settings says so, and takes over when the first has stopped.
+- No task starts twice, also when the connection breaks at the wrong moment.
+- Reviews, handovers and replies are not queued.
+- The queue, with what you wrote, is in `~/.agent-hub/queue.json` on the hub's computer, readable only by you. Each separate hub has its own.
 
 ## Any AI
 

@@ -140,7 +140,7 @@ export function places(m) {
 /** Every card: { key, col, type, machine, state, title, subs, at, off, held, alert }. off: from an old reading.
  * alert: { id, from }: worth telling the person; again when id changes. from: the sources it comes from.
  * away: the same, but only worth it on a phone: a question in a chat, or (done: true) a task that is done. */
-export function cards(all, now = Date.now()) {
+export function cards(all, now = Date.now(), queue = null) {
   const out = []
   const add = (col, type, m, id, state, title, subs, at, more) => out.push({ key: `${type}|${m?.id || ''}|${id}`, col, type, machine: m?.name || null, state, title, subs: [subs].flat().filter(Boolean), at, off: false, ...more })
   const alert = (m, s, bad, source) => ({ id: bad?.[0] === 'looping' ? '' : String(s.at || ''), from: [`${m.id}|${source}`] })
@@ -191,6 +191,11 @@ export function cards(all, now = Date.now()) {
       for (const b of r.branches) add('git', 'git', m, `branch ${r.id} ${b.branch}`, b.pushed ? 'not merged' : 'local only', /^(main|master)$/.test(b.branch) ? `${r.name} (${b.branch})` : b.branch, [b.subject, r.name], b.at, { off })
     }
     for (const b of data(m, 'work')?.blocked || []) add('needs', 'order', m, `blocked ${b.what}`, 'blocked', b.what, `${b.waiters.length} waiting: ${b.waiters.join(', ')}`, b.at, { kind: 'blocker', off: !fresh(m, 'work') })
+  }
+  if (queue?.error) add('needs', 'any', null, 'queue', 'error', queue.elsewhere ? 'The queue is with another hub' : 'The queue has stopped', queue.error, null)
+  for (const e of queue?.items || []) {
+    const m = all.find((x) => x.id === e.machine), held = e.state === 'held'
+    add(held ? 'needs' : 'queue', 'session', m, `queue ${e.id}`, e.state, e.title, [[e.agent, m ? '' : 'any computer', m ? folder(e.cwd) : e.project].filter(Boolean).join(' · '), e.why], held ? e.at : null, { wait: e, alert: held ? { id: e.why.replace(/\d+/g, ''), from: e.machine ? [`${e.machine}|tasks`] : [] } : null })
   }
   for (const { m, shared } of orderSources(all)) for (const o of data(m, 'work').orders) {
     if (['shipped', 'done', 'wont-fix'].includes(o.status)) continue

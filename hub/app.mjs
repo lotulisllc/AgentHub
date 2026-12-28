@@ -17,7 +17,7 @@ let net = null // what is on the network, and which hub this is
 const M = new Map(), $ = (id) => document.getElementById(id)
 const COLS = [['needs', 'Needs you'], ['queue', 'Queued'], ['work', 'Working'], ['idle', 'Idle sessions'], ['git', 'To commit or merge', 'Compared with the last fetch on that computer'], ['done', 'Done, last day']]
 const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Usage', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Notes', 'Teamwork', 'Docs']
-const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', 'no progress': 'bad', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad', 'disk full': 'bad', connected: 'go', 'remote login is on': 'go', 'needs setup': 'ask', ready: 'go', 'changes needed': 'ask', 'nearly used up': 'ask', 'used up': 'bad' }
+const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', held: 'ask', 'no progress': 'bad', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad', 'disk full': 'bad', connected: 'go', 'remote login is on': 'go', 'needs setup': 'ask', ready: 'go', 'changes needed': 'ask', 'nearly used up': 'ask', 'used up': 'bad' }
 const pick = { machine: null, type: null }
 const slug = (v) => v.toLowerCase().replace(/ /g, '-'), viewNow = () => VIEWS.find((v) => slug(v) === section()) || (net && !M.size ? 'Computers' : 'Tasks')
 const el = (t, c, ...k) => { const e = document.createElement(t); if (c) e.className = c; e.append(...k.filter((x) => x != null && x !== '')); return e }
@@ -64,6 +64,8 @@ const hubUp = () => Date.now() - heard < 15000
 /** The computers as they stand now: with no word from the hub, none of them is live. */
 const machines = () => hubUp() ? [...M.values()] : [...M.values()].map((m) => ({ ...m, online: false, error: 'The hub is not answering' }))
 
+const boardNow = () => cards(machines(), Date.now(), net?.queue)
+
 // The panel: a card's details, or a new task.
 let shown = null // the open card's key
 async function act(body, say, busy) {
@@ -91,9 +93,16 @@ function openCard(c) {
     const stop = button('Stop', async () => { if (await act({ do: 'stop', machine: c.task.machine, id: c.task.id }, say, stop)) say.textContent = 'Stopping' })
     acts.append(el('div', 'when-idle', ...field('Reply', t), el('div', 'acts', send)), el('div', 'acts when-working', stop), say)
   }
+  if (c.wait) {
+    const id = c.wait.id, ask = (body, b) => act({ id, ...body }, say, b); let sure
+    const now = button('Start now', async () => { const ok = await ask({ do: 'queuenow', anyway: sure }, now); sure = !ok && /changing files in that folder/.test(say.textContent) ? 'yes' : undefined; now.textContent = sure ? 'Start anyway' : 'Start now'; if (ok) $('panel').close() }, 'go-btn')
+    const onward = button(`Let ${c.wait.agent} go on`, () => ask({ do: 'queuego', machine: shown?.card.wait?.broke || '', agent: c.wait.agent }, onward)); onward.className = 'onward'
+    const first = button('Move to the front', async () => { if (await ask({ do: 'queuefirst' }, first)) say.textContent = 'It is the first now' }), out = button('Take out', async () => { if (await ask({ do: 'queuedrop' }, out)) $('panel').close() })
+    acts.append(el('div', 'acts', onward, now, first, out), el('div', 'dim', 'Start now does not wait for a pause, an earlier failure or the task it comes after.'), say)
+  }
   const w = c.work, next = w ? el('div', 'acts') : null, look = w && button('Review', () => openReview(w)), hand = w && button(w.review ? 'Have it fixed' : 'Hand over', () => openStart(w))
   if (w) next.append(look, hand)
-  panel(c.title, detail, next, acts); shown = { key: c.key, detail, acts, look, hand, card: c }; fillPanel(cards(machines()))
+  panel(c.title, detail, next, acts); shown = { key: c.key, detail, acts, look, hand, card: c }; fillPanel(boardNow())
 }
 const HELP = { clash: 'Let one finish or stop it first, or give one of them its own copy of the project (git worktree).', git: 'To commit or push this, open that folder in VS Code, or start a task there.', order: 'Orders are changed in the studio, not here.', session: 'Answer this session in the window it runs in.' }
 const helps = (m) => !!(m?.online && m.canStart?.length && m.reads.includes('usage')) // an older Agent Hub there cannot review or hand over
@@ -108,12 +117,14 @@ function fillPanel(list) {
     const w = c.work, m = machines().find((x) => x.id === w.machine), busy = t ? t.state === 'working' : c.state === 'working'
     shown.look.hidden = !helps(m) || busy || w.review || !now || !toReview(m, w.cwd); shown.hand.hidden = !helps(m) || busy || w.source === 'git' || w.source === 'others' || !now
   }
+  if (c.wait) shown.acts.querySelector('.onward').hidden = !c.wait.broke || !now
   const also = siblings(t)
-  refill(shown.detail, [c.state, c.off, c.machine, c.subs, t, !now, also.map((x) => [x.agent, x.state, x.verdict])], () => [
-    el('div', TONE[c.state] || 'dim', c.state + (c.machine ? ` on ${c.machine}` : '') + (c.off ? ', last known, not live' : '')), now ? null : el('p', 'ask', 'This is no longer on the board.'),
+  refill(shown.detail, [c.state, c.off, c.machine, c.subs, t, c.wait, !now, also.map((x) => [x.agent, x.state, x.verdict])], () => [
+    el('div', TONE[c.state] || 'dim', c.state + (c.machine ? ` on ${c.machine}` : '') + (c.off ? ', last known, not live' : '')), now ? null : el('p', 'ask', c.wait ? 'It has left the queue. When it was started, it is on the board as a task.' : 'This is no longer on the board.'),
     ...(t ? [el('p', '', `${t.agent} in ${t.cwd}`), el('p', 'dim', t.mode === 'edit' ? 'May change files in that folder' : 'May only read'), t.notes ? el('p', 'dim', 'It was given the project\'s notes') : null, t.from?.kind === 'asked' ? el('p', 'dim', `${t.from.agent} handed this out from a chat. The answer goes back to that chat.`) : null, t.error ? el('p', 'bad', t.error) : null, t.refused.length ? el('p', 'ask', `Was not allowed to use: ${t.refused.join(', ')}`) : null,
       ...t.turns.flatMap((x, i) => [el('div', 'turn', el('div', 'who', 'You'), el('pre', '', x.prompt)), x.answer || i === t.turns.length - 1 ? el('div', 'turn', el('div', 'who', t.agent), el('pre', '', x.answer || (t.state === 'working' ? 'Working' : 'No answer'))) : null]), t.now ? el('p', 'go', `Now: ${t.now}`) : null,
-      ...(also.length ? [el('h3', '', 'Other reviews of the same changes'), ...also.map((x) => { const b = button(`${x.agent}: ${x.verdict || x.state}`, () => { const o = cards(machines()).find((k) => k.task?.id === x.id); if (o) openCard(o) }); return el('p', '', b) })] : [])]
+      ...(also.length ? [el('h3', '', 'Other reviews of the same changes'), ...also.map((x) => { const b = button(`${x.agent}: ${x.verdict || x.state}`, () => { const o = boardNow().find((k) => k.task?.id === x.id); if (o) openCard(o) }); return el('p', '', b) })] : [])]
+      : c.wait ? [el('p', '', c.wait.why), el('p', '', `${c.wait.agent} in ${c.wait.cwd || `${c.wait.project}, on whichever computer has room first`}`), el('p', 'dim', c.wait.mode === 'edit' ? 'May change files in that folder' : 'May only read'), el('div', 'turn', el('div', 'who', 'You'), el('pre', '', c.wait.prompt))]
       : [...c.subs.map((x) => el('p', '', x)), el('p', 'dim', c.state === 'same folder' ? HELP.clash : HELP[c.type] || '')])])
   if (t) { const w = t.state === 'working'; shown.acts.querySelector('.when-idle').hidden = w; shown.acts.querySelector('.when-working').hidden = !w && t.state !== 'stalled' }
 }
@@ -121,6 +132,7 @@ const aiOf = (m, name) => m && data(m, 'ai')?.items.find((a) => a.name === name)
 /** An agent's name in a list, with how much of its plan is used when that is known. */
 const agentOption = (m, a) => { const l = m && tightest(m, a), o = el('option', '', l ? `${a} (${l.used}% of its ${l.name} used)` : a); o.value = a; return o }
 $('new').onclick = () => openStart()
+$('pause').onclick = () => act({ do: 'queuepause', options: net?.queue?.paused ? 'off' : 'on' }, $('said'), $('pause'))
 /** The form that starts a task. `from`: the work that another agent goes on with, or a review whose findings it puts right. */
 function openStart(from) {
   const able = machines().filter((m) => m.online && m.canStart?.length)
@@ -135,8 +147,15 @@ function openStart(from) {
     for (const p of g.folders) { const o = el('option', '', p.label); o.value = JSON.stringify([m.id, p.path]); group.append(o) }
     where.append(group)
   }
+  // A project that several computers have can go to whichever has room.
+  const both = new Map(); for (const m of able) for (const r of data(m, 'git')?.items || []) if (r.same && r.trees.some((t) => !t.error)) both.set(r.same, { name: r.name, on: new Set([...(both.get(r.same)?.on || []), m.name]) })
+  const any = [...both].filter(([, x]) => x.on.size > 1); if (any.length) { const group = el('optgroup'); group.label = 'Whichever computer has room first'; for (const [k, x] of any) { const o = el('option', '', `${x.name} · ${[...x.on].join(' or ')}`); o.value = JSON.stringify(['', k]); group.append(o) } where.append(group) }
+  const when = el('select'), turn = el('p', 'dim'), option = (v, label) => { const o = el('option', '', label); o.value = v; return o }
+  when.append(option('now', 'Now'), option('queue', 'When there is room (put it in the queue)')); const ahead = boardNow().filter((c) => c.wait || (c.task && ['working', 'needs you'].includes(c.task.state)))
+  if (ahead.length) { const group = el('optgroup'); group.label = 'After this one is done'; group.append(...ahead.map((c) => option(c.wait?.id || c.task.id, `${c.title}${c.wait ? ' (in the queue)' : ''}`))); when.append(group) }
   const who = el('select'), note = el('p', 'dim'), warn = el('p', 'ask'), say = el('div', 'msg'); say.setAttribute('role', 'status')
-  const target = () => { if (from) return { m: M.get(from.machine), cwd: from.cwd }; const [id, cwd] = where.value ? JSON.parse(where.value) : []; return { m: M.get(id), cwd } }
+  const target = () => { if (from) return { m: M.get(from.machine), cwd: from.cwd }; const [id, cwd] = where.value ? JSON.parse(where.value) : []; return id === '' ? { any: cwd } : { m: M.get(id), cwd } }
+  const waits = () => !from && when.value !== 'now'
   /** Whether an AI can do what is asked: one that was added may be only for reading, or not hold to it. */
   const fits = (a) => { const it = aiOf(target().m || able.find((m) => m.canStart.includes(a)), a); return !it || (mode() === 'read' ? it.reads : it.writes) !== false }
   const agentsFor = () => { const list = (target().m?.canStart || [...new Set(able.flatMap((m) => m.canStart))]).filter(fits), old = who.value; who.replaceChildren(...list.map((a) => agentOption(target().m, a))); if (list.includes(old)) who.value = old; start.disabled = !list.length }
@@ -149,6 +168,7 @@ function openStart(from) {
   let seen = '' // the others the person has been told about
   function clash() {
     const list = others(), text = list.length ? `${list.map((s) => `${s.agent} (${s.title})`).join(' and ')} ${list.length === 1 ? 'is' : 'are'} already working in this project copy and may change files there. Two at once can undo each other's work.` : ''
+    if (waits()) { warn.textContent = ''; start.textContent = 'Put in the queue'; return '' }
     if (warn.textContent !== text) warn.textContent = text
     start.textContent = text ? 'Start anyway' : 'Start'
     return list.map((s) => s.id).join()
@@ -156,22 +176,28 @@ function openStart(from) {
   function explain() {
     note.textContent = mode() === 'read' ? 'It can look at files and answer. It cannot change any.'
       : aiOf(target().m || able.find((m) => m.canStart.includes(who.value)), who.value)?.edits || 'It can change files in that folder.'
+    turn.textContent = !waits() ? '' : target().any ? 'The hub starts it on the first of these computers that has room. It works in that computer\'s own copy of the project.' : `The hub starts it by itself${when.value === 'queue' ? '' : ' once that one is done'}, when a place is free${mode() === 'edit' ? ' and nobody else is changing files there' : ''}. The hub must be running then.`
     if (!who.options.length) note.textContent = `No AI there can ${mode() === 'read' ? 'be held to only reading' : 'change files'}.`
   }
   let id = newId() // the same id until it has started: pressing twice cannot start two
   const start = button('Start', async () => {
-    const { m, cwd } = target()
-    if (!what.value.trim() || !m) { say.className = 'msg bad'; say.textContent = what.value.trim() ? 'Choose a folder' : 'Write what should be done'; (m ? what : what.value.trim() ? where : what).focus(); return }
+    const { m, cwd, any: same } = target()
+    if (!what.value.trim() || !(m || same)) { say.className = 'msg bad'; say.textContent = what.value.trim() ? 'Choose a folder' : 'Write what should be done'; (what.value.trim() ? where : what).focus(); return }
+    if (waits()) {
+      const mine = panels
+      if (await act({ do: 'queue', id, agent: who.value, machine: m?.id || '', cwd: m ? cwd : '', name: same || '', mode: mode(), prompt: what.value, from: when.value === 'queue' ? '' : when.value }, say, start)) { id = newId(); if (panels !== mine || !$('panel').open) return; goTo('tasks'); pick.type = pick.machine = null; $('panel').close(); draw() }
+      return
+    }
     const now = clash(); if (now && now !== seen) { seen = now; say.className = 'msg ask'; say.textContent = 'Someone else has begun to work there. Press again to start anyway'; return }
     const mine = panels
     if (await act({ ...(from ? { do: 'handoff', source: from.source, from: from.id } : { do: 'start', cwd }), machine: m.id, id, agent: who.value, mode: mode(), prompt: what.value, anyway: now ? 'yes' : undefined }, say, start)) { id = newId(); if (panels !== mine || !$('panel').open) return; goTo('tasks'); pick.type = pick.machine = null; $('panel').close(); draw() }
   }, 'go-btn')
   const changed = () => { explain(); seen = clash() }
-  where.onchange = () => { agentsFor(); changed() }; who.onchange = explain; for (const r of modes.querySelectorAll('input')) r.onchange = where.onchange
+  where.onchange = () => { const any = !!target().any; when.options[0].disabled = any; if (any && when.value === 'now') when.value = 'queue'; agentsFor(); changed() }; when.onchange = changed; who.onchange = explain; for (const r of modes.querySelectorAll('input')) r.onchange = where.onchange
   agentsFor(); if (from && target().m) who.value = suggested({ ...target().m, canStart: target().m.canStart.filter(fits) }, from.review ? [] : [from.agent]) || who.value
   changed()
   const gets = from && el('p', 'dim', `It gets what you asked ${from.agent}, the last answer, and which files changed, along with this text. All of that goes to the service of the agent you choose.${from.source === 'tasks' ? '' : ` ${from.agent}'s own window stays open; do not go on in it at the same time.`}`)
-  panel(from ? `${from.review ? 'Have it fixed' : 'Hand over'}: ${from.title}` : 'New task', from && el('p', '', `${folder(from.cwd)} on ${M.get(from.machine)?.name || from.machine}`), ...field('What should be done', what), ...(from ? [] : field('Folder', where)), ...field('Agent', who), gets, modes, note, warn, el('div', 'acts', start), say); what.focus()
+  panel(from ? `${from.review ? 'Have it fixed' : 'Hand over'}: ${from.title}` : 'New task', from && el('p', '', `${folder(from.cwd)} on ${M.get(from.machine)?.name || from.machine}`), ...field('What should be done', what), ...(from ? [] : field('Folder', where)), ...field('Agent', who), gets, modes, note, ...(from ? [] : [...field('When', when), turn]), warn, el('div', 'acts', start), say); what.focus()
 }
 
 /** The form that has other agents look at the changes in a checkout. */
@@ -420,7 +446,7 @@ const PAGES = {
     if (!d) return [...head, el('div', 'dim', !m.online ? 'Not connected' : !m.reads.includes('team') ? 'It has an older Agent Hub, which does not know teamwork' : 'Reading')]
     const linker = (l) => { const b = button(l.state === 'on' ? 'Disconnect' : 'Connect', () => teamAsk({ do: 'link', machine: m.id, agent: l.agent, options: l.state === 'on' ? 'off' : 'on' }, b, l.state === 'on' ? `${l.agent}'s new chats no longer have the tools` : `Done. ${l.agent} has the tools in every new chat. A chat that is open now does not have them yet`)); b.disabled = !may; return b }
     const chooser = (p) => { const s = el('select', '', ...ALLOW.map(([v, label]) => { const o = el('option', '', label); o.value = v; return o })); s.value = p.may || 'off'; s.disabled = !may; s.setAttribute('aria-label', `What chats may hand out in ${p.project}`); s.onchange = () => teamAsk({ do: 'team', machine: m.id, cwd: p.path, options: s.value }, s, s.value === 'off' ? `Nothing more is handed out in ${p.project}. What runs now goes on` : `Chats in ${p.project} may now hand out ${s.value === 'edit' ? 'work that may change files' : 'work that only reads'}`); return s }
-    const opener = (t) => button('Open', () => { const c = cards(machines()).find((k) => k.task?.id === t.id); if (c) openCard(c) })
+    const opener = (t) => button('Open', () => { const c = boardNow().find((k) => k.task?.id === t.id); if (c) openCard(c) })
     const halt = button(stopSure === m.id ? 'Press again to stop it all' : 'Stop all handed-out work', () => { if (stopSure !== m.id) { stopSure = m.id; draw(); return } stopSure = 0; teamAsk({ do: 'halt', machine: m.id }, halt, 'It is being stopped, and every project is set back to Nothing') }); halt.disabled = !m.online
     const handed = lately.length || d.items.some((p) => p.may) || on ? [el('h3', '', 'Handed out lately'), lately.length ? table(['Work', 'From', 'To', 'State', 'Last active', ''], lately.slice(0, 20).map((t) => [t.title, t.from.agent, t.agent, toned(t.state), past(t.at), opener(t)])) : el('div', 'dim', 'Nothing yet'), el('div', 'acts', halt)] : []
     if (m.online && !m.canStart) return [...head, el('div', 'ask', 'To use this, set "allowStart": true in collector.json on that computer, then restart the hub.'), ...handed]
@@ -432,7 +458,7 @@ const PAGES = {
   Docs: (all) => [el('div', 'dim', 'The newest Markdown documents in each project.'), ...all.flatMap((m) => [...unread(m, 'docs'), old(m, 'docs'), ...(data(m, 'docs')?.items || []).flatMap((d) => [el('h3', '', all.length > 1 ? `${d.project} on ${m.name}` : d.project), table(['Document', 'Changed'], d.files.map((f) => [f.name, ago(f.at)]))])])],
 }
 function draw() {
-  const all = machines(), waits = all.flatMap(awaited), view = viewNow(), every = cards(all)
+  const all = machines(), waits = all.flatMap(awaited), view = viewNow(), every = cards(all, Date.now(), net?.queue)
   $('machines').replaceChildren(...all.filter((m) => !m.off).map((m) => el('span', m.online ? 'go' : 'bad', m.name + (m.online ? ' online' : ` offline${m.lastSeen ? `, seen ${ago(m.lastSeen).replace(/^now$/, 'just now').replace(/(min|h|d)$/, '$1 ago')}` : ''}`))), ...(waits.length ? [el('span', 'dim', `First reading under way: ${[...new Set(waits)].map((s) => NAMES[s]).join(', ')}`)] : []))
   const on = all.flatMap((m) => fresh(m, 'work') ? (data(m, 'work')?.lanes || []).filter((l) => l.status === 'on').map((l) => l.lane.toUpperCase() + (all.length > 1 ? ` (${m.name})` : '')) : [])
   $('lanes').textContent = on.length ? `Lanes on: ${on.join(', ')}` : ''
@@ -440,6 +466,7 @@ function draw() {
   const n = { Computers: all.filter((m) => m.online).length || undefined, Network: net?.items.length || undefined, Tasks: every.filter((c) => c.col !== 'done').length, Agents: all.flatMap(sess).filter((s) => !s.over).length }
   sync($('nav'), VIEWS.map((v) => ({ key: v, make: () => { const b = el('button', '', v, el('span')); b.onclick = () => { goTo(slug(v)) }; return b }, fill: (b) => { b.lastChild.textContent = n[v] ?? ''; if (v === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current') } })))
   const board = view === 'Tasks'
+  const q = net?.queue, pause = $('pause'); pause.hidden = !board || !q || (!q.items.length && !q.paused); pause.textContent = q?.paused ? 'Go on with the queue' : 'Pause the queue'; pause.className = q?.paused ? 'go-btn' : ''
   $('board').hidden = $('filters').hidden = !board; $('stations').hidden = view !== 'Computers'; $('network').hidden = view !== 'Network'; $('page').hidden = !PAGES[view]
   drawTools(view)
   if (board) drawBoard(all, every); else if (view === 'Network') drawNetwork(); else if (view === 'Computers') {

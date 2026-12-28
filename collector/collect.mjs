@@ -104,7 +104,7 @@ function atWork() {
 }
 const activity = activityReader(atWork), terminals = terminalReader({ own: () => tasks.running().map((t) => t.pid), more: () => addedPrograms(home) })
 let models = [] // on this computer, as last seen
-const hello = () => ({ type: 'hello', host: hostname(), platform: platform(), agents: [...new Set([...installed(), ...Object.keys(agents)])], canStart: mayStart ? Object.keys(agents) : null, limits: Object.fromEntries(jobs.map(([s, , l]) => [s, l])) })
+const hello = () => ({ type: 'hello', host: hostname(), platform: platform(), agents: [...new Set([...installed(), ...Object.keys(agents)])], canStart: mayStart ? Object.keys(agents) : null, room: Number(cfg.maxTasks) || 3, limits: Object.fromEntries(jobs.map(([s, , l]) => [s, l])) })
 /** Looks again at which agents there are. When that changed, the hub is told, and gets every reading anew. */
 async function lookForAgents() {
   if (!mayStart) return
@@ -157,16 +157,17 @@ async function doctorInDesktop() {
   } catch { return null } finally { await leaveDesktop(label); rmSync(out, { force: true }) }
 }
 async function request(m) {
-  let error = null
+  let error = null, found
   try {
-    if (!mayStart && m.do !== 'halt') throw new Error('Starting tasks is off on this computer. Set "allowStart": true in its collector.json')
+    if (!mayStart && m.do !== 'halt' && m.do !== 'forget') throw new Error('Starting tasks is off on this computer. Set "allowStart": true in its collector.json')
     if (Object.hasOwn(noteJobs, m.do)) await noteJobs[m.do](m)
     else if (Object.hasOwn(teamJobs, m.do)) await teamJobs[m.do](m)
     else if (Object.hasOwn(aiJobs, m.do)) await aiJobs[m.do](m)
+    else if (m.do === 'forget') found = await tasks.forget(m)
     else if (['start', 'reply', 'stop', 'review', 'handoff'].includes(m.do)) await tasks[m.do](m)
     else throw new Error('Unknown request')
   } catch (e) { error = String(e.message || e).slice(0, 240) }
-  await write({ type: 'reply', req: m.req, error })
+  await write({ type: 'reply', req: m.req, error, found })
   if (error) return
   if (Object.hasOwn(aiJobs, m.do)) { await tick('ai', ais); return }
   if (Object.hasOwn(noteJobs, m.do)) tick('notes', () => allNotes(projects)); else tick('tasks', () => tasks.list())

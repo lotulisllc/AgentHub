@@ -1,6 +1,7 @@
 // Codex (VS Code extension, CLI and exec) writes one rollout file per session under ~/.codex/sessions/Y/M/D.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { compactions, forget } from '../compact.mjs'
 import { codexDir, firstLine, linesFrom, outOfUsage, parse, plain, stepAfter } from '../util.mjs'
 
 const DAY = 86400000
@@ -56,7 +57,7 @@ export function codexReader(home, { runs = () => false } = {}) { // runs(id): wh
     for (const p of discover(now, problems)) {
       let st
       try { st = statSync(p) } catch (e) { files.delete(p); if (e.code !== 'ENOENT') problems.push(`${p}: ${e.code}`); continue }
-      if (now - st.mtimeMs >= DAY) { files.delete(p); continue }
+      if (now - st.mtimeMs >= DAY) { files.delete(p); forget(p); continue }
       if (!st.size) continue // Codex ended before it began: there is nothing to show
       const key = `${st.size}:${st.mtimeMs}`
       let f = files.get(p)
@@ -64,13 +65,13 @@ export function codexReader(home, { runs = () => false } = {}) { // runs(id): wh
         if (!f || st.size < f.end) f = { meta: parse(firstLine(p))?.payload, ...readTurn(p, st.size), key }
         else if (f.key !== key) { const { lines, end } = linesFrom(p, f.end); f = { ...f, ...turnOf(lines, f), end, key } }
         if (!f.meta) f.meta = parse(firstLine(p))?.payload
-        files.set(p, f)
+        files.set(p, f); f.compacted = compactions('codex', p)
       } catch (e) { problems.push(`${p}: ${e.code || e.message}`); continue }
       const { meta, open, last, step, failed, reads } = f, quiet = now - st.mtimeMs > STALE && !runs(String(meta?.id))
       if (!meta?.id) { if (now - st.mtimeMs > 5000) problems.push(`${p}: could not be understood`); continue }
       const src = typeof meta.originator === 'string' ? meta.originator : typeof meta.source === 'string' ? meta.source : ''
       items.push({ agent: 'Codex', id: String(meta.id), title: String(names.get(meta.id) || (/exec/.test(src) ? 'Automated Codex run' : 'Codex session')), cwd: String(meta.cwd || ''),
-        state: open === null ? 'unknown' : !open ? failed || 'done' : quiet ? 'stalled' : 'working', where: /vscode/i.test(src) ? 'VS Code' : src.replace('codex_', ''), now: null, last, at: st.mtimeMs, reads, repeats: open ? step?.n || 0 : 0 })
+        state: open === null ? 'unknown' : !open ? failed || 'done' : quiet ? 'stalled' : 'working', where: /vscode/i.test(src) ? 'VS Code' : src.replace('codex_', ''), now: null, last, at: st.mtimeMs, reads, repeats: open ? step?.n || 0 : 0, compacted: f.compacted })
     }
     return { items: items.sort((a, b) => b.at - a.at), problems }
   }

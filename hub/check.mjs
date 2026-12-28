@@ -9,7 +9,7 @@ const shape = (s) => (v) => {
   return Object.entries(s).every(([k, f]) => f(v[k]))
 }
 
-const session = shape({ agent: text, id: text, title: text, cwd: text, state: text, where: maybe(text), now: maybe(text), last: maybe(text), at: time, repeats: maybe(num), reads: maybe(flag) })
+const session = shape({ agent: text, id: text, title: text, cwd: text, state: text, where: maybe(text), now: maybe(text), last: maybe(text), at: time, repeats: maybe(num), reads: maybe(flag), compacted: maybe(num) })
 const tree = (v) => (v?.error ? shape({ path: text, checked: maybe(num), error: text }) : shape({ path: text, checked: maybe(num), error: maybe(text), branch: text, upstream: maybe(flag), changed: num, ahead: num, at: time }))(v)
 const repo = shape({ repo: text, id: text, same: maybe(text), name: text, error: maybe(text), trees: listOf(tree), branches: listOf(shape({ branch: text, pushed: flag, at: time, subject: maybe(text) })) })
 const problems = maybe(listOf(text)), sessions = shape({ items: listOf(session), problems })
@@ -35,7 +35,7 @@ export function checked(m) {
   if (!m || typeof m !== 'object') return null
   if (m.type === 'beat') return { type: 'beat' }
   if (m.type === 'hello') return shape({ host: text, agents: listOf(text), canStart: maybe(listOf(text)), room: maybe(num), platform: maybe(text), limits: maybe((l) => typeof l === 'object' && Object.values(l).every(Number.isFinite)) })(m) ? { type: 'hello', host: m.host, platform: m.platform || '', agents: m.agents, canStart: m.canStart ?? null, room: m.room ?? null, limits: { ...m.limits } } : null
-  if (m.type === 'reply') return text(m.req) ? { type: 'reply', req: m.req, error: text(m.error) ? m.error.slice(0, 300) : null, ...(m.found === false ? { found: false } : shape({ state: text, at: num, error: maybe(text) })(m.found) ? { found: { state: m.found.state, at: m.found.at, error: m.found.error?.slice(0, 300) || null } } : {}) } : null
+  if (m.type === 'reply') return text(m.req) ? { type: 'reply', req: m.req, error: text(m.error) ? m.error.slice(0, 300) : null, ...(m.found === false ? { found: false } : shape({ state: text, at: num, error: maybe(text) })(m.found) ? { found: { state: m.found.state, at: m.found.at, error: m.found.error?.slice(0, 300) || null } } : {}), ...(text(m.brief) ? { brief: m.brief.slice(0, 1000) } : {}) } : null
   if (m.type === 'check') return known(m.source) ? { type: 'check', source: m.source } : null
   if (m.type !== 'data' || !known(m.source)) return null
   if (text(m.error)) return { type: 'data', source: m.source, error: m.error.slice(0, 300) }

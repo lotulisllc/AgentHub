@@ -16,8 +16,8 @@ const newId = () => crypto.randomUUID?.() || [...crypto.getRandomValues(new Uint
 let net = null // what is on the network, and which hub this is
 const M = new Map(), $ = (id) => document.getElementById(id)
 const COLS = [['needs', 'Needs you'], ['queue', 'Queued'], ['work', 'Working'], ['idle', 'Idle sessions'], ['git', 'To commit or merge', 'Compared with the last fetch on that computer'], ['done', 'Done, last day']]
-const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Usage', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Notes', 'Teamwork', 'Docs']
-const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', held: 'ask', 'no progress': 'bad', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad', 'disk full': 'bad', connected: 'go', 'remote login is on': 'go', 'needs setup': 'ask', ready: 'go', 'changes needed': 'ask', 'nearly used up': 'ask', 'used up': 'bad' }
+const TYPES = { session: 'Sessions', order: 'Orders', git: 'Branches' }, VIEWS = ['Tasks', 'Agents', 'Usage', 'Computers', 'Network', 'Insights', 'Code base', 'Apps', 'Notes', 'Teamwork', 'Docs', 'Settings']
+const TONE = { 'needs you': 'ask', 'no answer': 'ask', incomplete: 'ask', working: 'go', building: 'go', blocked: 'bad', stalled: 'bad', failed: 'bad', offline: 'bad', error: 'bad', quiet: 'ask', held: 'ask', compacted: 'ask', 'no progress': 'bad', 'same folder': 'ask', looping: 'bad', 'out of usage': 'bad', 'disk full': 'bad', connected: 'go', 'remote login is on': 'go', 'needs setup': 'ask', ready: 'go', 'changes needed': 'ask', 'nearly used up': 'ask', 'used up': 'bad' }
 const pick = { machine: null, type: null }
 const slug = (v) => v.toLowerCase().replace(/ /g, '-'), viewNow = () => VIEWS.find((v) => slug(v) === section()) || (net && !M.size ? 'Computers' : 'Tasks')
 const el = (t, c, ...k) => { const e = document.createElement(t); if (c) e.className = c; e.append(...k.filter((x) => x != null && x !== '')); return e }
@@ -64,15 +64,15 @@ const hubUp = () => Date.now() - heard < 15000
 /** The computers as they stand now: with no word from the hub, none of them is live. */
 const machines = () => hubUp() ? [...M.values()] : [...M.values()].map((m) => ({ ...m, online: false, error: 'The hub is not answering' }))
 
-const boardNow = () => cards(machines(), Date.now(), net?.queue)
+const boardNow = () => cards(machines(), Date.now(), net?.queue, net?.compactions)
 
 // The panel: a card's details, or a new task.
 let shown = null // the open card's key
-async function act(body, say, busy) {
+async function act(body, say, busy, got) {
   busy.disabled = true; say.className = 'msg dim'; say.textContent = 'Sending'
   let r
   try { r = await tellHub(body) } catch { r = { error: 'The hub is not answering. Look whether it happened before you try again' } }
-  busy.disabled = false; say.className = `msg ${r.error ? 'bad' : 'go'}`; say.textContent = r.error || ''
+  busy.disabled = false; say.className = `msg ${r.error ? 'bad' : 'go'}`; say.textContent = r.error || ''; if (!r.error) got?.(r)
   return !r.error
 }
 let panels = 0 // which panel is open: an answer that comes late must not touch the next one
@@ -102,7 +102,19 @@ function openCard(c) {
   }
   const w = c.work, next = w ? el('div', 'acts') : null, look = w && button('Review', () => openReview(w)), hand = w && button(w.review ? 'Have it fixed' : 'Hand over', () => openStart(w))
   if (w) next.append(look, hand)
-  panel(c.title, detail, next, acts); shown = { key: c.key, detail, acts, look, hand, card: c }; fillPanel(boardNow())
+  // A session that was compacted: a new one can go on with its work, or it may go on itself.
+  const old = w && w.source !== 'git' ? el('div') : null, said = el('div', 'msg'); said.setAttribute('role', 'status')
+  if (old) {
+    const about = () => { const { id, source } = shown.card.worn; return { id, source, machine: w.machine } }, made = el('div')
+    const anew = button('Continue in a fresh session', async () => { old.dataset.busy = 'yes'; await act({ do: 'fresh', ...about() }, said, anew, (r) => made.replaceChildren(
+      el('p', 'go', r.opened ? 'A new Claude chat is open in VS Code, with its first words filled in. Read them, then send them. VS Code may ask first whether Claude may open the link.' : `Open a new chat in ${r.cwd}, with any agent, and send it this:`),
+      ...(r.opened ? [el('p', 'dim', 'If you do not see it, open a new chat in that folder yourself and send it this:')] : []), command(r.prompt),
+      el('p', 'dim', 'It reads what was asked, summed up and answered so far, and how the project stands. Then it tells you what it would do next, and waits. It may ask whether it may read that file.'),
+      el('p', 'ask', 'Go on in the new chat only. Two at once can undo each other\'s work.'))); delete old.dataset.busy }, 'go-btn anew')
+    const stay = button('Let this one go on', async () => { if (await act({ do: 'goon', ...about() }, said, stay)) said.textContent = 'You are told again when it reaches your limit once more' }, 'stay')
+    old.append(el('div', 'acts', anew, stay), said, made)
+  }
+  panel(c.title, detail, old, next, acts); shown = { key: c.key, detail, acts, look, hand, old, card: c }; fillPanel(boardNow())
 }
 const HELP = { clash: 'Let one finish or stop it first, or give one of them its own copy of the project (git worktree).', git: 'To commit or push this, open that folder in VS Code, or start a task there.', order: 'Orders are changed in the studio, not here.', session: 'Answer this session in the window it runs in.' }
 const helps = (m) => !!(m?.online && m.canStart?.length && m.reads.includes('usage')) // an older Swarm there cannot review or hand over
@@ -117,11 +129,12 @@ function fillPanel(list) {
     const w = c.work, m = machines().find((x) => x.id === w.machine), busy = t ? t.state === 'working' : c.state === 'working'
     shown.look.hidden = !helps(m) || busy || w.review || !now || !toReview(m, w.cwd); shown.hand.hidden = !helps(m) || busy || w.source === 'git' || w.source === 'others' || !now
   }
+  if (shown.old) { shown.old.hidden = !c.worn; shown.old.querySelector('.anew').disabled = !now || !!c.off || !!shown.old.dataset.busy; shown.old.querySelector('.stay').hidden = !now || !c.worn?.over }
   if (c.wait) shown.acts.querySelector('.onward').hidden = !c.wait.broke || !now
   const also = siblings(t)
-  refill(shown.detail, [c.state, c.off, c.machine, c.subs, t, c.wait, !now, also.map((x) => [x.agent, x.state, x.verdict])], () => [
+  refill(shown.detail, [c.state, c.off, c.machine, c.subs, c.worn?.line, t, c.wait, !now, also.map((x) => [x.agent, x.state, x.verdict])], () => [
     el('div', TONE[c.state] || 'dim', c.state + (c.machine ? ` on ${c.machine}` : '') + (c.off ? ', last known, not live' : '')), now ? null : el('p', 'ask', c.wait ? 'It has left the queue. When it was started, it is on the board as a task.' : 'This is no longer on the board.'),
-    ...(t ? [el('p', '', `${t.agent} in ${t.cwd}`), el('p', 'dim', t.mode === 'edit' ? 'May change files in that folder' : 'May only read'), t.notes ? el('p', 'dim', 'It was given the project\'s notes') : null, t.from?.kind === 'asked' ? el('p', 'dim', `${t.from.agent} handed this out from a chat. The answer goes back to that chat.`) : null, t.error ? el('p', 'bad', t.error) : null, t.refused.length ? el('p', 'ask', `Was not allowed to use: ${t.refused.join(', ')}`) : null,
+    ...(t ? [el('p', '', `${t.agent} in ${t.cwd}`), el('p', 'dim', t.mode === 'edit' ? 'May change files in that folder' : 'May only read'), t.notes ? el('p', 'dim', 'It was given the project\'s notes') : null, t.from?.kind === 'asked' ? el('p', 'dim', `${t.from.agent} handed this out from a chat. The answer goes back to that chat.`) : null, c.worn ? el('p', c.worn.over ? 'ask' : 'dim', c.worn.line) : null, t.error ? el('p', 'bad', t.error) : null, t.refused.length ? el('p', 'ask', `Was not allowed to use: ${t.refused.join(', ')}`) : null,
       ...t.turns.flatMap((x, i) => [el('div', 'turn', el('div', 'who', 'You'), el('pre', '', x.prompt)), x.answer || i === t.turns.length - 1 ? el('div', 'turn', el('div', 'who', t.agent), el('pre', '', x.answer || (t.state === 'working' ? 'Working' : 'No answer'))) : null]), t.now ? el('p', 'go', `Now: ${t.now}`) : null,
       ...(also.length ? [el('h3', '', 'Other reviews of the same changes'), ...also.map((x) => { const b = button(`${x.agent}: ${x.verdict || x.state}`, () => { const o = boardNow().find((k) => k.task?.id === x.id); if (o) openCard(o) }); return el('p', '', b) })] : [])]
       : c.wait ? [el('p', '', c.wait.why), el('p', '', `${c.wait.agent} in ${c.wait.cwd || `${c.wait.project}, on whichever computer has room first`}`), el('p', 'dim', c.wait.mode === 'edit' ? 'May change files in that folder' : 'May only read'), el('div', 'turn', el('div', 'who', 'You'), el('pre', '', c.wait.prompt))]
@@ -420,7 +433,7 @@ const PAGES = {
     })]
   },
   Insights: (all) => {
-    const c = cards(all), by = {}
+    const c = cards(all, Date.now(), null, net?.compactions), by = {}
     for (const x of c.filter((k) => k.kind === 'order')) by[x.state] = (by[x.state] || 0) + 1
     const max = Math.max(1, ...Object.values(by)), g = c.filter((x) => x.col === 'git').sort((a, b) => (a.at || 0) - (b.at || 0)), b = c.filter((x) => x.kind === 'blocker')
     return [...all.map((m) => old(m, 'work', 'git')), el('h3', '', 'Orders by status'), Object.keys(by).length ? table(['Status', 'Orders', ''], Object.entries(by).sort((x, y) => y[1] - x[1]).map(([k, n]) => { const x = el('div', `bar${k === 'held' ? ' hold' : ''}`); x.style.width = `${n / max * 100}%`; return [k, n, x] }), [1]) : el('div', 'dim', 'No orders were read'),
@@ -455,10 +468,21 @@ const PAGES = {
       el('h3', '', '2. Choose what they may hand out'), d.items.length ? table(['Project', 'Chats there may hand out'], [...d.items].sort((a, b) => !!b.may - !!a.may || a.project.localeCompare(b.project)).map((p) => [p.project, chooser(p)])) : el('div', 'dim', fresh(m, 'git') ? 'No projects were found' : 'Still finding your projects'),
       ...handed]
   })],
+  Settings: () => {
+    const now = net?.compactions?.limit, s = el('select'), option = (v, label) => { const o = el('option', '', label); o.value = v; return o }
+    s.append(...[...new Set([3, 5, 10, ...(now ? [now] : [])])].sort((a, b) => a - b).map((n) => option(String(n), n === 1 ? 'Once' : `${n} times`)), option('none', 'No limit')); s.value = now ? String(now) : 'none'; s.disabled = now === undefined
+    s.onchange = () => teamAsk({ do: 'compactions', options: s.value }, s, 'Saved')
+    return [teamSaid ? el('div', teamSaid[0], teamSaid[1]) : '', el('h3', '', 'How often a session may be compacted'),
+      el('p', '', 'When a chat grows too long for its agent, the agent compacts it: it writes a summary, and forgets the rest. After several times, details are lost or mixed up, and mistakes get more likely.'),
+      el('div', 'setting', ...field('Tell me when a session was compacted', s)),
+      el('p', 'dim', 'One time before that, its card says so. At the limit it moves to Needs you, where you can continue in a fresh session that is told what happened so far, or let it go on. Nothing is stopped by itself: a chat that is full and may not be compacted cannot answer at all.'),
+      el('p', 'dim', 'Claude and Codex write down when they compact. For other agents this is not known.'),
+      el('h3', '', 'Phone alerts'), el('p', '', net?.phone ? 'They are on.' : 'They are off.'), button('Open phone alerts', () => $('phone').click())]
+  },
   Docs: (all) => [el('div', 'dim', 'The newest Markdown documents in each project.'), ...all.flatMap((m) => [...unread(m, 'docs'), old(m, 'docs'), ...(data(m, 'docs')?.items || []).flatMap((d) => [el('h3', '', all.length > 1 ? `${d.project} on ${m.name}` : d.project), table(['Document', 'Changed'], d.files.map((f) => [f.name, ago(f.at)]))])])],
 }
 function draw() {
-  const all = machines(), waits = all.flatMap(awaited), view = viewNow(), every = cards(all, Date.now(), net?.queue)
+  const all = machines(), waits = all.flatMap(awaited), view = viewNow(), every = boardNow()
   $('machines').replaceChildren(...all.filter((m) => !m.off).map((m) => el('span', m.online ? 'go' : 'bad', m.name + (m.online ? ' online' : ` offline${m.lastSeen ? `, seen ${ago(m.lastSeen).replace(/^now$/, 'just now').replace(/(min|h|d)$/, '$1 ago')}` : ''}`))), ...(waits.length ? [el('span', 'dim', `First reading under way: ${[...new Set(waits)].map((s) => NAMES[s]).join(', ')}`)] : []))
   const on = all.flatMap((m) => fresh(m, 'work') ? (data(m, 'work')?.lanes || []).filter((l) => l.status === 'on').map((l) => l.lane.toUpperCase() + (all.length > 1 ? ` (${m.name})` : '')) : [])
   $('lanes').textContent = on.length ? `Lanes on: ${on.join(', ')}` : ''
@@ -474,7 +498,7 @@ function draw() {
     for (const [id] of STATIONS) { const mine = list.filter((c) => c.col === id), { n: total, box } = bays.get(id); total.textContent = mine.length; sync(box, [...mine.map(stationItem), ...(mine.length ? [] : [noteItem(!net ? 'Connecting' : id === 'found' ? net.busy ? 'Looking' : 'No other computers were found' : id === 'on' ? 'None yet. Choose one under Found' : 'None')])]) }
   } else {
     // These have buttons, so they are drawn again only when they say something else: a press or the focus is not lost.
-    const y = $('page').scrollTop, of = { Notes: ['notes', 'git'], Teamwork: ['team', 'git', 'tasks'], Agents: ['ai'] }[view], sig = of ? [view, Math.floor(Date.now() / 60000), teamSaid, teamTry, stopSure, view === 'Agents' && all.map((m) => sess(m).map((s) => [s.id, s.agent, s.title, s.state, ago(s.at)])), all.map((m) => [m.id, m.name, m.online, m.off, m.reads, m.canStart, of.map((s) => [s === 'git' ? 0 : s === 'tasks' ? sessions(m, s).filter((t) => t.from?.kind === 'asked').map((t) => [t.id, t.state, t.title]) : data(m, s), m.sources[s]?.error, fresh(m, s)])])] : [view, Math.random()]
+    const y = $('page').scrollTop, of = { Notes: ['notes', 'git'], Teamwork: ['team', 'git', 'tasks'], Agents: ['ai'], Settings: [] }[view], sig = of ? [view, view === 'Settings' && [net?.compactions?.limit, !!net?.phone], Math.floor(Date.now() / 60000), teamSaid, teamTry, stopSure, view === 'Agents' && all.map((m) => sess(m).map((s) => [s.id, s.agent, s.title, s.state, ago(s.at)])), all.map((m) => [m.id, m.name, m.online, m.off, m.reads, m.canStart, of.map((s) => [s === 'git' ? 0 : s === 'tasks' ? sessions(m, s).filter((t) => t.from?.kind === 'asked').map((t) => [t.id, t.state, t.title]) : data(m, s), m.sources[s]?.error, fresh(m, s)])])] : [view, Math.random()]
     const at = [...$('page').querySelectorAll('button,select')].indexOf(document.activeElement)
     refill($('page'), sig, () => [el('h2', '', view), ...PAGES[view](all)]); $('page').scrollTop = y; if (at >= 0 && !$('page').contains(document.activeElement)) $('page').querySelectorAll('button,select')[at]?.focus()
   }

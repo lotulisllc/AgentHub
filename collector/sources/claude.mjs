@@ -1,6 +1,7 @@
 // Claude Code writes one record per running session in ~/.claude/sessions/<pid>.json, VS Code windows included.
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { compactions, forget } from '../compact.mjs'
 import { claudeDir, outOfUsage, parse, plain, processStarts, short, stepAfter, tailLines } from '../util.mjs'
 
 const alive = (pid) => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
@@ -71,14 +72,14 @@ export async function claude(home, { starts = processStarts, now = Date.now() } 
   for (const s of records) {
     const start = began.get(s.pid)
     if (start && s.startedAt && start > s.startedAt + SLACK) continue // another program has this number now
-    let act = { last: '', asks: false, tool: null, failed: null, reads: null, repeats: 0 }, touched = 0
+    let act = { last: '', asks: false, tool: null, failed: null, reads: null, repeats: 0 }, touched = 0, compacted = 0
     const path = transcriptOf(root, s.sessionId, s.cwd, problems)
     if (path) {
       try {
         const st = statSync(path), key = `${st.size}:${st.mtimeMs}`
         touched = st.mtimeMs
         if (cache.get(path)?.key !== key) cache.set(path, { key, value: activityOf(tailLines(path)) })
-        act = cache.get(path).value
+        act = cache.get(path).value; compacted = compactions('claude', path)
       } catch (e) { if (e.code === 'ENOENT') found.delete(s.sessionId); else problems.push(`Transcript of "${s.name || s.sessionId}": ${e.code || e.message}`) }
     }
     const busy = s.status === 'busy'
@@ -86,9 +87,9 @@ export async function claude(home, { starts = processStarts, now = Date.now() } 
     const at = Math.max(touched, s.statusUpdatedAt || 0) || s.startedAt || 0
     const state = act.asks || s.status === 'waiting' ? 'needs you' : busy ? (!start && now - at > UNPROVEN ? 'unknown' : 'working') : s.status === 'idle' ? act.failed || 'idle' : 'unknown'
     items.push({ agent: 'Claude', id: s.sessionId, pid: s.pid, title: String(s.name || 'Untitled'), cwd: String(s.cwd || ''), state,
-      where: s.entrypoint === 'claude-vscode' ? 'VS Code' : String(s.entrypoint || s.kind || ''), now: state === 'working' ? act.tool : null, last: act.last, at, reads: act.reads, repeats: state === 'working' ? act.repeats : 0 })
+      where: s.entrypoint === 'claude-vscode' ? 'VS Code' : String(s.entrypoint || s.kind || ''), now: state === 'working' ? act.tool : null, last: act.last, at, reads: act.reads, repeats: state === 'working' ? act.repeats : 0, compacted })
   }
   const open = new Set(items.map((i) => i.id))
-  for (const [id, p] of found) if (!open.has(id)) { found.delete(id); cache.delete(p) }
+  for (const [id, p] of found) if (!open.has(id)) { found.delete(id); cache.delete(p); forget(p) }
   return { items, problems: [...new Set(problems)] }
 }

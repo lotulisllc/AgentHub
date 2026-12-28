@@ -8,11 +8,12 @@ import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { newsWatcher, tell } from './alerts.mjs'
-import { cards } from './cards.mjs'
+import { CHATS, COMPACT, cards, sessions } from './cards.mjs'
 import { SOURCES, checked } from './check.mjs'
 import { clean, enlist, examine, isHost, prepare } from './computers.mjs'
 import { VERSION, changeSettings, collector, isHub, isName, namedHubs, networkFile, queueFile, service, settings, top } from './config.mjs'
 import { finder } from './network.mjs'
+import { newClaudeChat } from '../windows/editor.mjs'
 import { idleSeconds, newTopic, phoneSettings, send as sendToPhone, toPhone, whenToTell } from './phone.mjs'
 import { workQueue } from './queue.mjs'
 import { run, stopAll } from '../collector/util.mjs'
@@ -25,7 +26,7 @@ const quietMs = (Number(cfg.quietMinutes) > 0 ? Number(cfg.quietMinutes) : 15) *
 const alertCommand = Array.isArray(cfg.alertCommand) && cfg.alertCommand.length ? cfg.alertCommand.map(String) : null
 const SILENT = cfg.silentMs || 20000 // no line for this long: the computer is offline
 const MAX_LINE = 16 * 1024 * 1024, MAX_WAITING = 16 * 1024 * 1024
-const SLOW = ['review', 'handoff', 'link'] // these read the changes in a project first, or wait for an agent's own command
+const SLOW = ['review', 'handoff', 'link', 'fresh'] // these read the changes in a project first, or wait for an agent's own command
 const runUrl = /^https?:\/\//.test(cfg.runUrl || '') ? cfg.runUrl : null
 
 // Each source: { data, error, fresh, checked, limit }. fresh is false from a disconnect until that source is read again.
@@ -47,7 +48,10 @@ let phone = cfg.sample ? null : phoneSettings(cfg.phone), phoneLast = null, phon
 /** Asks a computer something for the queue. */
 const askFor = async (id, o) => { const ask = links.get(id); return ask ? ask({ req: randomUUID(), ...o }) : { error: 'That computer is not connected now' } }
 const queue = workQueue({ file: cfg.sample ? null : queueFile({ path: cfgPath, name }), begin: cfg.sample ? { items: (cfg.queue || []).map((x) => ({ at: Date.now(), after: null, machine: null, cwd: null, ...x })), begun: cfg.begun || [], holds: [] } : null, all: () => [...machines.values()], ask: askFor, changed: () => push(network()) })
-const network = () => ({ ...net.view(), queue: queue.view(), phone: phone && { ...phone, last: phoneLast, unsure: phoneUnsure }, ...(cfg.sample ? { host: 'This computer', sample: true } : {}), version: VERSION, hub: name, computers: [...machines.keys()] })
+const cardsNow = (all) => cards(all, Date.now(), queue.view(), rule())
+/** How often a session may be compacted, and the ones that may go on all the same. */
+const rule = () => ({ limit: cfg.compactions === 'none' ? 0 : Number.isInteger(cfg.compactions) && cfg.compactions > 0 ? cfg.compactions : COMPACT, on: cfg.compacted && typeof cfg.compacted === 'object' ? cfg.compacted : {} })
+const network = () => ({ ...net.view(), queue: queue.view(), compactions: rule(), phone: phone && { ...phone, last: phoneLast, unsure: phoneUnsure }, ...(cfg.sample ? { host: 'This computer', sample: true } : {}), version: VERSION, hub: name, computers: [...machines.keys()] })
 
 function connect(m, wait = 1000) {
   const state = machines.get(m.id)
@@ -74,7 +78,7 @@ function connect(m, wait = 1000) {
     if (!d) { errText = 'this computer sent something that is not from a collector'; return }
     heard = Date.now(); state.lastSeen = heard
     let changed = !state.online
-    if (d.type === 'reply') { asked.get(d.req)?.({ error: d.error, found: d.found }); return }
+    if (d.type === 'reply') { asked.get(d.req)?.({ error: d.error, found: d.found, brief: d.brief }); return }
     if (d.type === 'hello') { good = true; read.clear(); links.set(m.id, ask); state.canStart = d.canStart; state.room = d.room; limits = d.limits; state.reads = Object.keys(limits); for (const k of Object.keys(state.sources)) if (state.reads.length && !state.reads.includes(k)) delete state.sources[k]; Object.assign(state, { online: true, error: null, host: d.host, agents: d.agents, platform: d.platform }); changed = true }
     if (!good) return
     const s = state.sources[d.source]
@@ -140,6 +144,19 @@ async function hubs() {
     return { ...h, running, here: false }
   }))
 }
+/** A chat on the board. Throws when it is not there. */
+const chatOn = ({ machine, source, id }) => { const m = machines.get(machine), s = m && CHATS.includes(source) && sessions(m, source).find((x) => x.id === id); if (!s) throw new Error('That chat is no longer on the board'); return s }
+/** Notes that a session may go on although it was compacted often: the limit counts anew from here. The latest 200 are kept. */
+function letOn(id, at = 0, how) { const f = (was) => Object.fromEntries([...Object.entries(was || {}).filter(([k]) => k !== id), [id, { at: at || 0, how }]].slice(-200)); changeSettings((now) => ({ ...now, compacted: f(now.compacted) })); cfg.compacted = f(cfg.compacted); push(network()) }
+const freshening = new Set() // the chats that a new one is being made ready for
+/** Lets a new chat go on with an old one. It opens in VS Code with its first words filled in when that can be done from here; otherwise the person takes them along. */
+async function freshChat(s, { machine, source, id }) {
+  const r = await askFor(machine, { do: 'fresh', source, id })
+  if (r.error || !r.brief) throw new Error(!r.error || /^(Unknown request|Starting tasks is off)/.test(r.error) ? 'That computer has an older Swarm, which cannot do this. Update the folder there' : r.error)
+  const prompt = `Go on with the work of an earlier chat. What you need to know is in ${r.brief} - read all of it first.`; letOn(id, s.compacted, 'fresh')
+  const here = (cfg.machines.find((m) => m.id === machine)?.type || 'local') === 'local' && source === 'claude' && s.where === 'VS Code'
+  return { prompt, cwd: s.cwd, opened: here && await newClaudeChat(s.cwd, prompt).catch(() => false) }
+}
 /** What the page may ask of the hub itself. Each throws what went wrong. */
 const HERE = {
   look: () => { if (net.view().busy) throw new Error('It is already looking'); net.find('look') },
@@ -169,6 +186,15 @@ const HERE = {
   queue: ({ id, agent, machine, cwd, name: same, mode, prompt, from }) => queue.add({ id, agent, machine, cwd, same, mode, prompt, after: from }),
   queuenow: (b) => queue.now(b), queuefirst: (b) => queue.first(b), queuedrop: (b) => queue.drop(b),
   queuepause: ({ options }) => queue.pause(options === 'on'), queuego: ({ machine, agent }) => queue.goOn({ machine, agent }),
+  compactions: ({ options }) => {
+    const n = options === 'none' ? 'none' : /^[1-9]\d?$/.test(options || '') ? Number(options) : null; if (!n) throw new Error('Choose a number from 1 to 99, or none')
+    changeSettings((now) => ({ ...now, compactions: n })); cfg.compactions = n; push(network())
+  },
+  goon: (b) => { chatOn(b); letOn(b.id, chatOn(b).compacted, 'on') },
+  fresh: async ({ machine, source, id }) => {
+    const s = chatOn({ machine, source, id }), k = `${machine}|${id}`; if (freshening.has(k)) throw new Error('A fresh session is being made ready already')
+    freshening.add(k); try { return await freshChat(s, { machine, source, id }) } finally { freshening.delete(k) }
+  },
   hubs: async () => ({ hubs: await hubs() }),
   hub: async ({ name: which }) => {
     if (which && !isName(which)) throw new Error('Use small letters, digits and "-" for its name')
@@ -177,7 +203,7 @@ const HERE = {
     if (!r.ok) throw new Error(r.err); return { hubs: await hubs() }
   },
 }
-const CHANGES = ['connect', 'off', 'on', 'remove', 'hub', 'phone', 'queue', 'queuenow', 'queuefirst', 'queuedrop', 'queuepause', 'queuego'] // refused by a hub over sample data
+const CHANGES = ['connect', 'off', 'on', 'remove', 'hub', 'phone', 'queue', 'queuenow', 'queuefirst', 'queuedrop', 'queuepause', 'queuego', 'compactions', 'goon', 'fresh'] // refused by a hub over sample data
 /** Starts, answers or stops a task, or changes the hub's computers. Only this page may ask: a browser names the page a request comes from in Origin. */
 function act(req, res) {
   const say = (code, o) => { if (!res.headersSent) res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(o)) }
@@ -233,14 +259,14 @@ async function phoneRound() {
     if (!phone.always) idle = await idleSeconds() // looked at just before anything is sent
     const unsure = !!phone && !phone.always && idle === undefined; if (unsure !== phoneUnsure) { phoneUnsure = unsure; push(network()) }
     if (!phone) return
-    const all = [...machines.values()], { topic } = phone, some = phoneNews(cards(all, Date.now(), queue.view()), all, Date.now(), whenToTell(phone, idle))
+    const all = [...machines.values()], { topic } = phone, some = phoneNews(cardsNow(all), all, Date.now(), whenToTell(phone, idle))
     if (!some.length) return
-    const error = await toPhone(() => phone, some, (c) => cards([...machines.values()], Date.now(), queue.view()).some((x) => x.key === c.key && x.state === c.state && forPhone(x)?.id === forPhone(c).id)); if (phone?.topic === topic) { phoneLast = { at: Date.now(), error }; push(network()) }
+    const error = await toPhone(() => phone, some, (c) => cardsNow([...machines.values()]).some((x) => x.key === c.key && x.state === c.state && forPhone(x)?.id === forPhone(c).id)); if (phone?.topic === topic) { phoneLast = { at: Date.now(), error }; push(network()) }
   } catch (e) { console.error(`The phone could not be told: ${e.message}`) } finally { looking = false }
 }
 setInterval(() => {
   const all = [...machines.values()]; let n
-  try { n = news(cards(all, Date.now(), queue.view()), all) } catch (e) { console.error(`The cards could not be made: ${e.message}`); return } // one computer's odd message must not end the hub
+  try { n = news(cardsNow(all), all) } catch (e) { console.error(`The cards could not be made: ${e.message}`); return } // one computer's odd message must not end the hub
   phoneRound()
   if (n.length) tell(n, { alerts: cfg.alerts !== false, alertCommand }).catch((e) => console.error(`An alert could not be sent: ${e.message}`))
 }, Math.min(5000, quietMs))

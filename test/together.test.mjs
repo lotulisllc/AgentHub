@@ -107,9 +107,11 @@ test('reviews: read only, the same changes for each, a verdict on the board', as
 })
 test('a handover passes on what was asked and answered, and takes the old card away', async (t) => {
   const s = setup(t), id = await s.start('full of cake'), was = await s.until(id, (x) => x.state !== 'working'); assert.equal(was.state, 'out of usage')
+  const dir = join(process.env.CLAUDE_CONFIG_DIR || join(s.home, '.claude'), 'projects', 'p'), sums = !process.env.CLAUDE_CONFIG_DIR && was.session; assert.ok(was.session, 'a Claude task knows its session'); if (sums) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, `${was.session}.jsonl`), lines({ type: 'system', subtype: 'compact_boundary' }, { type: 'user', isCompactSummary: true, message: { content: 'The icing is done' } })) }
   assert.equal(cards([machine([was])])[0].col, 'needs'); writeFileSync(join(s.work, 'half.txt'), 'x')
   const next = randomUUID(); await s.list.handoff({ id: next, agent: 'Claude', mode: 'edit', prompt: 'finish it', source: 'tasks', from: id })
   const told = s.told(next); for (const w of [/took|taking over/, /because its plan is used up/, /finish it/, /full of cake/, /half\.txt/, /branch main/]) assert.match(told, w)
+  if (sums) assert.match(told, /summed up itself[\s\S]*The icing is done/)
   const done = await s.until(next, (x) => x.state === 'done'); assert.match(done.turns[0].answer, /^false/, 'it may change files'); assert.equal(done.title, 'full of cake')
   const c = cards([machine(s.list.list().items)]); assert.equal(c.find((k) => k.task.id === id).col, 'done'); assert.match(c.find((k) => k.task.id === id).subs.join(), /Handed over to Claude/); assert.match(c.find((k) => k.task.id === next).subs[0], /taken over from Claude/)
   await assert.rejects(s.list.handoff({ id: randomUUID(), agent: 'Claude', mode: 'edit', prompt: 'x', source: 'tasks', from: randomUUID() }), /not on this computer/)

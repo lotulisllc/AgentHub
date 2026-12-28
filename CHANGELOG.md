@@ -2,6 +2,13 @@
 
 The newest version is on top. Up to 0.11 it was called Agent Hub. To get it, see [Update and remove](README.md#update-and-remove). Update your other computers too: a computer with an older version still shows its sessions, but the newer features do not work for it.
 
+## 0.13.0 (27 December 2026)
+
+- **Compaction limit.** Choose how often a session may be compacted before it is brought to you: 3, 5, 10 or any other number, or no limit. It starts at 5. The card warns one time before, and at the limit a button lets a fresh session go on with the work. [More](README.md#compacted-too-often)
+- **Settings** is a new section in the menu.
+- A handover from Claude now passes on Claude's own latest summary too.
+- New in the terminal: `swarm limit`.
+
 ## 0.12.0 (27 December 2026)
 
 - **Agent Hub is now called Swarm.** The command is `swarm`. Your tasks, queue and settings are kept, and the old command still works. [How to move over](README.md#from-agent-hub-to-swarm)

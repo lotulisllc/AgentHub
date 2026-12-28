@@ -69,4 +69,11 @@ export async function installIn(id) {
     return { fresh: true }
   } finally { rmSync(file, { force: true }) }
 }
+/** Opens a new Claude chat with `prompt` filled in, not sent, in the VS Code window of a folder. False when that cannot be done. */
+export async function newClaudeChat(cwd, prompt) {
+  const command = findEditor('vscode'); if (!command) return false
+  const has = await call(command, ['--list-extensions'], { timeout: 20000 }); if (!has.ok || !/^anthropic\.claude-code\s*$/m.test(has.out)) return false
+  if (!(await call(command, [cwd], { timeout: 20000 })).ok) return false; await new Promise((r) => setTimeout(r, 1500)) // that window comes to the front, and a link opens in the front one
+  return (await call(command, ['--open-url', `vscode://anthropic.claude-code/open?prompt=${encodeURIComponent(prompt)}`], { timeout: 20000 })).ok
+}
 export const openIn = (id, hub = '') => call(findEditor(id), ['--open-url', `${EDITORS[id].scheme}://swarm-for-agents.swarm-for-agents/open${hub ? `/${hub}` : ''}`], { timeout: 30000 })

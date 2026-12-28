@@ -6,7 +6,7 @@ It reads the session files that Claude Code, Codex and Mistral Vibe already writ
 
 ![A 50 second tour with made-up sample data from a bakery: the board, the queue, plan usage, reviews by other agents, project notes, phone alerts, computers, network and git work](docs/demo.gif)
 
-Latest version: 0.12.0. Up to 0.11 it was called Agent Hub: [how to move over](#from-agent-hub-to-swarm). See [What's new](CHANGELOG.md).
+Latest version: 0.13.0. Up to 0.11 it was called Agent Hub: [how to move over](#from-agent-hub-to-swarm). See [What's new](CHANGELOG.md).
 
 ## What you need
 
@@ -131,6 +131,7 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 | `swarm run claude "write the tests" --edit --later` | Puts it in the [queue](#queue). `--after last` has it follow the last one there; `run any claude … --in my-app --later` takes whichever computer has room first |
 | `swarm queue` | What waits, in order, and why. `now`, `first` or `drop` with a number changes one; `pause` and `go` are for all of it |
 | `swarm review codex` | Has Codex look at the changes in this folder. `all` asks every agent; `--uncommitted` leaves commits out |
+| `swarm limit 5` | How often a session may be [compacted](#compacted-too-often) before it is brought to you. `none` for no limit |
 | `swarm usage` | How much of each agent's plan is used (`--json` for scripts) |
 | `swarm ai` | The AIs on this computer, and how to add one |
 | `swarm add <ssh host>` | Checks another computer and adds it |
@@ -146,11 +147,11 @@ Plain JavaScript on Node, without a framework or packages. Three parts:
 
 ![The board with made-up sample data from a bakery: what needs you, what is queued, working and done, on two computers](docs/board.png)
 
-A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has [Agents](#any-ai), [Usage](#usage), [Computers](#computers), [Network](#network), Insights, Code base, Apps (your projects), [Notes](#notes), [Teamwork](#teamwork) and Docs (each project's newest Markdown files). Filter by sessions, orders, branches or computer.
+A kanban board: Needs you, Queued, Working, Idle sessions, To commit or merge, Done. Cards move by themselves as the work changes. The menu also has [Agents](#any-ai), [Usage](#usage), [Computers](#computers), [Network](#network), Insights, Code base, Apps (your projects), [Notes](#notes), [Teamwork](#teamwork), Docs (each project's newest Markdown files) and Settings. Filter by sessions, orders, branches or computer.
 
 | Cards | Source |
 |---|---|
-| Needs you | Sessions that asked a question, agents that may be stuck, agents in each other's way, blocked orders, computers offline |
+| Needs you | Sessions that asked a question, agents that may be stuck, agents in each other's way, sessions that were compacted too often, blocked orders, computers offline |
 | Sessions | Claude Code (`~/.claude/sessions`), Codex (`~/.codex/sessions`) and Mistral Vibe (`~/.vibe/logs/session`), the last two for 24 hours. Where `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `VIBE_HOME` is set, those folders instead |
 | AIs in a terminal | Grok, Gemini, Muse Code, OpenCode, Aider, Goose, Crush, Amp, Qwen Code, Droid, Copilot, Cursor's agent, and those you added, while they are open in a terminal on macOS or Linux |
 | Branches | Uncommitted files, unpushed commits, and branches not merged into the default branch |
@@ -352,6 +353,22 @@ Press **Hand over** on a card whose agent has stopped: it reached its limit, fai
 
 What is passed on in a review or a handover goes to the service of the agent you choose, as anything you ask it does. Both need `"allowStart": true` on that computer.
 
+## Compacted too often
+
+When a chat grows too long for its agent, the agent compacts it: it writes a summary, and forgets the rest. After several times, details are lost or mixed up, and mistakes get more likely. Swarm counts this for every Claude and Codex session and says it on the card.
+
+Under **Settings** you choose the limit: 3, 5 or 10 times, or none. It starts at 5. `swarm limit 7` sets any other number up to 99.
+
+- One time before the limit, the card says so.
+- At the limit, a session that works, or was used in the last hour, moves to Needs you. You get an alert, and another one when you go on with it after a long break.
+- **Continue in a fresh session** writes down what was asked, Claude's own latest summary, the last answer and how the project stands, and gives you one line to send to a new chat with any agent. The new chat reads all of it, says what it would do next, and waits for you. For a Claude chat in VS Code on the hub's own computer, that new chat is opened for you with the line filled in. VS Code may ask first whether Claude may open the link.
+- **Let this one go on** has the count start again for that session.
+- **Hand over** does the same as a task that starts at once.
+
+Nothing is stopped by itself: a chat that is full and may not be compacted cannot answer at all. Do not go on in both chats, since two at once can undo each other's work.
+
+What is written down stays on the computer of that session, in `~/.swarm/fresh`, where other users of that computer cannot read it (on Windows it is protected as the rest of your user folder is). It is deleted after 30 days, while Swarm runs. It can hold anything that was said in the chat, and goes to the service of the agent that reads it. How each agent records a compaction is not documented, so an update may change it. A Codex summary cannot be read, so there the requests and the last answer have to do. Mistral and AIs in a terminal are not counted.
+
 ## Notes
 
 Agents forget everything between tasks, and Claude does not know what Codex was told. Notes are one file for each project, `AGENT-NOTES.md`, with what all of them should know: decisions, rules, traps, and what is left.
@@ -469,7 +486,7 @@ Hubs on different computers on one network know nothing of each other either. A 
 - `roots`: folders to scan for git repositories, up to two levels down
 - `work`: a command that prints your orders, lanes and blockers as JSON (see `examples/work-plugin.mjs`), run every 3 minutes. Computers whose plug-in gives the same `queue` name share one list
 
-`machines.json`, on the hub (a separate hub has its own in `~/.swarm/hubs/<name>`): `port`, `machines` (`type` is `local`, `ssh`, or `command` with a list that starts a collector some other way), `quietMinutes`, `alerts` and `alertCommand` (see Stuck agents), `phone` (see On your phone), `search` (see Computers), `networkCommand`, a command of your own that prints what is on your network in place of the hub's own search (see `examples/demo.mjs`), and `runUrl`, the address behind the "Run an agent" link. For full terminals and more kinds of agent, [Codeman](https://github.com/Ark0N/Codeman) can sit beside the hub.
+`machines.json`, on the hub (a separate hub has its own in `~/.swarm/hubs/<name>`): `port`, `machines` (`type` is `local`, `ssh`, or `command` with a list that starts a collector some other way), `quietMinutes`, `alerts` and `alertCommand` (see Stuck agents), `phone` (see On your phone), `compactions` (a number or `"none"`, see Compacted too often), `search` (see Computers), `networkCommand`, a command of your own that prints what is on your network in place of the hub's own search (see `examples/demo.mjs`), and `runUrl`, the address behind the "Run an agent" link. For full terminals and more kinds of agent, [Codeman](https://github.com/Ark0N/Codeman) can sit beside the hub.
 
 ## What to trust
 

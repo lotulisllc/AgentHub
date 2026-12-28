@@ -22,6 +22,8 @@ import { addAI, addedPrograms, aisNow, modelsHere, readAdded, removeAI } from '.
 import { inDesktop, leaveDesktop, overSsh } from './desktop.mjs'
 import { allNotes, notesFor, saveNotes, tellChats } from './notes.mjs'
 import { talk } from './talk.mjs'
+import { freshBrief } from './brief.mjs'
+import { standOf } from './changes.mjs'
 import { findAgents, taskList } from './tasks.mjs'
 import { link, nothingAllowed, setTeam, teamNow } from './team.mjs'
 import { run, stopAll } from './util.mjs'
@@ -84,8 +86,17 @@ const places = (r) => r.items.map((s) => s.cwd).filter(Boolean)
 /** A chat on the board with what was asked in it, for a handover: { agent, title, cwd, state, asked, last }. */
 async function chatOf(source, id) {
   const item = source !== 'others' && Object.hasOwn(chats, String(source)) && chats[source]?.items.find((s) => s.id === id)
-  return item ? { agent: item.agent, title: item.title, cwd: item.cwd, state: item.state, ...talk(home, source, item) } : null
+  return item ? { agent: item.agent, title: item.title, cwd: item.cwd, state: item.state, compacted: item.compacted, ...talk(home, source, item) } : null
 }
+/** Writes down what a new chat needs to go on with an old one, in a file that only this user can read. Gives its path. */
+async function fresh({ source, id }) {
+  const was = await chatOf(source, id); if (!was) throw new Error('That session is no longer on this computer\'s board')
+  const dir = join(dataDir(home), 'fresh'), path = join(dir, `${randomUUID()}.md`), text = freshBrief(was, await standOf(was.cwd))
+  mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(path, text, { mode: 0o600 })
+  tidy(); return path
+}
+/** Deletes what was written down for new chats more than 30 days ago. */
+function tidy() { const dir = join(dataDir(home), 'fresh'); try { for (const n of readdirSync(dir)) try { if (Date.now() - statSync(join(dir, n)).mtimeMs > 30 * 86400000) rmSync(join(dir, n)) } catch { /* gone */ } } catch { /* none yet */ } }
 const mayStart = cfg.allowStart === true, agents = mayStart ? findAgents(home, cfg.agents) : {}
 const checkoutOf = (p) => checkouts.filter((c) => inside(p, c)).sort((a, b) => b.length - a.length)[0] || p
 const tasks = taskList(home, { agents, knows: (p) => checkouts.includes(p) || seen(places).includes(p), checkout: checkoutOf, limit: Number(cfg.maxTasks) || 3, chat: chatOf, notes: (cwd, writes) => { const at = checkoutOf(cwd), r = checkouts.includes(at) && projects.find((p) => p.trees.includes(at)); return r ? notesFor(at, r.path, writes) : '' } })
@@ -158,18 +169,19 @@ async function doctorInDesktop() {
   } catch { return null } finally { await leaveDesktop(label); rmSync(out, { force: true }) }
 }
 async function request(m) {
-  let error = null, found
+  let error = null, found, brief
   try {
-    if (!mayStart && m.do !== 'halt' && m.do !== 'forget') throw new Error('Starting tasks is off on this computer. Set "allowStart": true in its collector.json')
+    if (!mayStart && !['halt', 'forget', 'fresh'].includes(m.do)) throw new Error('Starting tasks is off on this computer. Set "allowStart": true in its collector.json')
     if (Object.hasOwn(noteJobs, m.do)) await noteJobs[m.do](m)
     else if (Object.hasOwn(teamJobs, m.do)) await teamJobs[m.do](m)
     else if (Object.hasOwn(aiJobs, m.do)) await aiJobs[m.do](m)
     else if (m.do === 'forget') found = await tasks.forget(m)
+    else if (m.do === 'fresh') brief = await fresh(m)
     else if (['start', 'reply', 'stop', 'review', 'handoff'].includes(m.do)) await tasks[m.do](m)
     else throw new Error('Unknown request')
   } catch (e) { error = String(e.message || e).slice(0, 240) }
-  await write({ type: 'reply', req: m.req, error, found })
-  if (error) return
+  await write({ type: 'reply', req: m.req, error, found, brief })
+  if (error || brief) return
   if (Object.hasOwn(aiJobs, m.do)) { await tick('ai', ais); return }
   if (Object.hasOwn(noteJobs, m.do)) tick('notes', () => allNotes(projects)); else tick('tasks', () => tasks.list())
   if (Object.hasOwn(teamJobs, m.do)) tick('team', () => teamNow(home, projects, agents))
@@ -185,5 +197,5 @@ if (once) { for (const [s, , , f] of jobs) await tick(s, f); process.stdout.writ
     for (const l of lines) { let m; try { m = JSON.parse(l) } catch { continue } if (m && typeof m.req === 'string') request(m) }
   })
   for (const [s, ms, , f] of jobs) (async () => { while (!ending) { await tick(s, f); await new Promise((r) => setTimeout(r, ms)) } })()
-  setInterval(() => { if (!blocked) write({ type: 'beat' }) }, 5000)
+  setInterval(() => { if (!blocked) write({ type: 'beat' }) }, 5000); tidy(); setInterval(tidy, 3600000)
 }

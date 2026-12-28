@@ -1,6 +1,7 @@
 // Tasks started from the hub. Each has a folder, <home>/.swarm/tasks/<id>, that only this user can read:
 // task.json what was asked for, run.json how it stands, log.jsonl the agent's whole output. A review and a handover are
 // tasks too. What an agent is told beyond the person's own words is long, so it has a file of its own, input-<turn>.txt.
+import { summed } from './talk.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -235,11 +236,11 @@ export function taskList(home, { agents = {}, knows = () => false, checkout = (p
         if (task) { // it may have changed since: only one that stands still is taken over, and nothing of it stays behind
           const now = known(from), dir = join(root, from)
           if (now.state === 'working') throw new Error('It has begun to work again. Stop it first, or wait')
-          Object.assign(was, now, { asked: story(cache.get(from)), last: cache.get(from).run.turns.at(-1).answer })
+          Object.assign(was, now, { asked: story(cache.get(from)), last: cache.get(from).run.turns.at(-1).answer, summary: was.agent === 'Claude' && now.session ? summed(home, now.session, now.cwd) : undefined })
           if (now.state === 'stalled') { await room(from); await endOld(dir); save(join(dir, 'run.json'), { ...cache.get(from).run, state: 'stopped', endedAt: Date.now() }); cache.delete(from) }
         }
-        const { asked, last } = was, input = handoffBrief(was, stand, prompt)
-        await begin({ id, agent, cwd: was.cwd, mode, prompt: `${prompt.trim()}\n\n(It also got what you asked ${was.agent} in "${was.title}", its last answer, and how the project stands.)`, input, title: short(was.title.replace(/^Review of /, 'Fixes after the review of '), 80), from: { kind: 'handoff', source, id: from, agent: was.agent, title: was.title, group: null }, ask: prompt.trim(), before: [...asked, ...(last ? [`[${was.agent} answered:]\n${last}`] : [])].map((x) => x.slice(0, 8000)), anyway })
+        const { asked, last, summary } = was, input = handoffBrief(was, stand, prompt)
+        await begin({ id, agent, cwd: was.cwd, mode, prompt: `${prompt.trim()}\n\n(It also got what you asked ${was.agent} in "${was.title}", its last answer, and how the project stands.)`, input, title: short(was.title.replace(/^Review of /, 'Fixes after the review of '), 80), from: { kind: 'handoff', source, id: from, agent: was.agent, title: was.title, group: null }, ask: prompt.trim(), before: [...asked, ...(summary ? [`[${was.agent} summed up, when it was compacted:]\n${summary}`] : []), ...(last ? [`[${was.agent} answered:]\n${last}`] : [])].map((x) => x.slice(0, 8000)), anyway })
       })
     },
     reply: ({ id, prompt, anyway }) => alone(() => goOn({ id, prompt, anyway })),

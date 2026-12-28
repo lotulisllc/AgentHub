@@ -31,6 +31,7 @@ const HELP = `swarm ${VERSION}: see and run your coding agents on all your compu
   swarm queue                             What waits, in order, and why
   swarm queue now|first|drop <number>     Start one now (also when paused, held or waiting for another), move it to the front, or take it out
   swarm queue pause|go                    Start nothing more, or go on, also after one went wrong
+  swarm limit [number|none]               How often a session may be compacted before it is brought to you. Without a number: what it is now
   swarm review [computer] <agent>         Have an agent look at the changes in this folder, or --in <project or folder>. "all" asks every agent
         --uncommitted  only what is not committed yet (without this: everything not merged)
         --wait      wait for the answers and print them. Ends with code 1 when changes are needed
@@ -111,7 +112,7 @@ async function restart(h) {
   for (let i = 0; i < 150; i += 1) { const n = await hub(); if (n) return n; await wait(200) } // macOS starts it again
   return fail(`macOS has not started the hub again. Try: ${swarm} service install`)
 }
-const queueNow = async () => (await (await fetch(`${base}/api/network`, { signal: AbortSignal.timeout(10000) })).json()).queue
+const netNow = async () => (await fetch(`${base}/api/network`, { signal: AbortSignal.timeout(10000) })).json(), queueNow = async () => (await netNow()).queue
 const machines = async () => (await fetch(`${base}/api/state`, { signal: AbortSignal.timeout(10000) })).json()
 /** Starts a program that goes on by itself. False when it could not be started, or gave up within three seconds. */
 const leave = (cmd, args) => new Promise((r) => {
@@ -163,8 +164,8 @@ async function openHub(way, opt) {
   mkdirSync(hubDir(), { recursive: true, mode: 0o700 }); writeFileSync(choice, way, { mode: 0o600 }) // only a way that worked is remembered
 }
 
-function statusText(all, queue) {
-  const list = cards(all, Date.now(), queue), out = [`Swarm${hubIs ? ` ${hubIs}` : ''}  ${shown}`, '', ...(all.length ? [] : ['No computers yet'])], wide = Math.max(...all.map((m) => clean(m.name).length))
+function statusText(all, queue, rule) {
+  const list = cards(all, Date.now(), queue, rule), out = [`Swarm${hubIs ? ` ${hubIs}` : ''}  ${shown}`, '', ...(all.length ? [] : ['No computers yet'])], wide = Math.max(...all.map((m) => clean(m.name).length))
   for (const m of all) {
     const open = AGENTS.flatMap((s) => sessions(m, s).filter((x) => !['done', 'stopped', 'failed'].includes(x.state)).map((x) => (s === 'tasks' ? x.session || x.id : x.id) + x.agent))
     const unread = m.online && !m.sources.claude
@@ -185,8 +186,8 @@ async function status(opt) {
   const h = await hub()
   if (h === false) fail(OTHER)
   if (!h) fail(`The hub is not running. Start it with: ${swarm}`)
-  const all = await machines(), queue = await queueNow()
-  say(opt.json ? JSON.stringify({ computers: all.map((m) => ({ id: m.id, name: m.name, online: m.online, error: m.error })), cards: cards(all, Date.now(), queue) }, null, 2) : statusText(all, queue))
+  const all = await machines(), { queue, compactions } = await netNow()
+  say(opt.json ? JSON.stringify({ computers: all.map((m) => ({ id: m.id, name: m.name, online: m.online, error: m.error })), cards: cards(all, Date.now(), queue, compactions) }, null, 2) : statusText(all, queue, compactions))
 }
 
 /** The folder meant by `want` on computer `m`: a path, or the name of a project or folder. */
@@ -316,6 +317,14 @@ async function runReview(m, word, cwd, opt) {
   }
   if (bad) process.exitCode = 1
 }
+async function limit(n) {
+  const h = await hub(); if (h === false) fail(OTHER); if (!h) fail(`The hub is not running. Start it with: ${swarm}`)
+  if (n !== undefined && n !== 'none' && !/^[1-9]\d?$/.test(n)) fail('Use: swarm limit, or swarm limit with a number from 1 to 99, or none')
+  if (!(await netNow()).compactions) fail(`The running hub is an older one. Restart it: ${swarm} quit, then ${swarm}`)
+  if (n !== undefined) { const r = await post({ do: 'compactions', options: n }); if (r.error) fail(clean(r.error)) }
+  const now = (await netNow()).compactions
+  say(now.limit ? `You are told when a session was compacted ${now.limit === 1 ? 'once' : `${now.limit} times`}` : 'There is no limit. How often a session was compacted is still on its card')
+}
 async function usage(opt) {
   const h = await hub()
   if (h === false) fail(OTHER)
@@ -423,7 +432,7 @@ try {
   else if (opt.help || cmd === 'help') say(HELP)
   else {
     for (const k of Object.keys(opt)) if (!takes.includes(k)) fail(`--${k} has no meaning for "swarm ${cmd}". See: swarm help`)
-    const most = { run: 3, review: 2, queue: 2, add: 1, service: 1 }[cmd] ?? 0
+    const most = { run: 3, review: 2, queue: 2, add: 1, service: 1, limit: 1 }[cmd] ?? 0
     if (rest.length > most && cmd !== 'run' && cmd !== 'review' && cmd !== 'ai') fail(`Too many words. See: swarm help`)
     if (cmd === 'open') await openHub(null, opt)
     else if (Object.hasOwn(WAYS, cmd)) await openHub(cmd, opt)
@@ -432,6 +441,7 @@ try {
     else if (cmd === 'review') await runTask(rest, opt, true)
     else if (cmd === 'usage') await usage(opt)
     else if (cmd === 'queue') await showQueue(rest)
+    else if (cmd === 'limit') await limit(rest[0])
     else if (cmd === 'ai') await ai(rest, opt)
     else if (cmd === 'add') await add(rest[0], opt)
     else if (cmd === 'doctor') await doctor()
